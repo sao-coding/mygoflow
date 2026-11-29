@@ -46,24 +46,41 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 
 - Pan (drag, scroll), zoom (pinch, Ctrl+wheel; cursor-anchored, clamped), `FitView`
 - Real widgets inside nodes (Button, TextInput, ...); node size auto-fits its content or is fixed
-- Bezier edges, drag-to-connect (including reverse), connection validation, edge reconnecting, edge selection
-- Edge labels, arrowheads, port labels
+- Edge path types (bezier, straight, step, smooth step), drag-to-connect (including reverse), connection validation, edge reconnecting, edge selection, self-references
+- Dashed and animated edges, edge labels, arrowheads and ER cardinality markers (one / many / zero-or-one / zero-or-many), port labels
+- Ports anchored to rows of your content, with automatic left/right side selection
+- Clean default node cards (dark and light styles), a `NodeStyle` for per-editor and per-node styling, and custom node types (`Editor.NodeTypes`) where you draw the whole card
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)
 
 Full reference: [docs/API.md](docs/API.md).
 
-## Run the example
+## Examples
+
+Both examples live in the same Go module as the library, so `go tool mygo` works from inside each directory.
+
+### AI workflow editor with an inspector sidebar — [`examples/basic`](examples/basic)
+
+![AI workflow editor](docs/screenshot.png)
 
 ```sh
 cd examples/basic
 go tool mygo dev
 ```
 
-The example lives in the same Go module as the library, so `go tool mygo` works from inside `examples/basic`.
+Prompt → Knowledge base → Language model → Safety filter → Output. Nodes stay compact and hold only the most-used controls (Select, Slider, Switch, TextInput); the full settings live in a fixed-width **inspector** on the right (title, category, every field, and live edits to the same state). Multi-select shows a summary, an empty selection shows the graph summary, and a selected edge shows its endpoints, type, label and arrow. The output node's preview reflects upstream settings live. Ports and edges are colored by data type (and only same-type ports can connect); node headers are colored by category. The toolbar has Undo/Redo, zoom percentage, Fit and Snap.
 
-It is an "AI workflow" editor (Prompt → Knowledge base → Language model → Safety filter → Output). Nodes contain real Select, Slider, Switch and TextInput widgets, and the output node's preview reflects upstream settings live. Ports and edges are colored by data type (and only same-type ports can connect); node headers are colored by category. The toolbar has Undo/Redo, zoom percentage, Fit and Snap.
+### Database ER diagram — [`examples/erd`](examples/erd)
+
+![ER diagram](docs/erd.png)
+
+```sh
+cd examples/erd
+go tool mygo dev
+```
+
+Six tables, one node each and one row per column (PK/FK badges, type, nullable marker). Foreign keys are edges from the FK row to the referenced PK row, labelled `1:N`, with arrows toward the referenced table. Ports are anchored to rows (`Port.Y`) and pick the left or right side from the tables' relative positions (`Port.Side`), so edges flip sides and still land on the right row when you drag a table. The diagram is read-only (`Editor.ReadOnly`).
 
 ## Development
 

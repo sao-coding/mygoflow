@@ -68,6 +68,9 @@ func (e *Editor) Redo() bool {
 
 // DeleteSelection 刪除目前選取的邊與節點（節點連帶其邊），一次提交為一筆 Change。
 func (e *Editor) DeleteSelection() bool {
+	if e.ReadOnly {
+		return false
+	}
 	if e.sel.Empty() {
 		return false
 	}
@@ -230,6 +233,9 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 // ---- 連線 / 改接 ----
 
 func (e *Editor) beginConnect(ref PortRef, out bool, gx, gy float32) {
+	if e.ReadOnly {
+		return
+	}
 	c := &e.conn
 	c.on, c.re, c.x, c.y = true, nil, gx, gy
 	// 單選的邊，其端點埠 = 改接把手：從該埠拖曳是「改接這條邊」，其餘是新連線。
@@ -269,9 +275,14 @@ func (e *Editor) portAt(gx, gy float32, out bool) (PortRef, bool) {
 			ports = n.Outputs
 		}
 		for i, p := range ports {
-			x, y := e.portPos(n, out, i)
-			if d := math.Hypot(float64(gx-x), float64(gy-y)); d <= bd {
-				best, bd, found = PortRef{n.ID, p.ID}, d, true
+			if p.Hidden {
+				continue
+			}
+			for _, side := range e.portSides(n, out, i) {
+				x, y := e.portPosSide(n, out, i, side)
+				if d := math.Hypot(float64(gx-x), float64(gy-y)); d <= bd {
+					best, bd, found = PortRef{n.ID, p.ID}, d, true
+				}
 			}
 		}
 	}
@@ -359,16 +370,15 @@ func (e *Editor) hitEdge(gx, gy float32) *Edge {
 	var best *Edge
 	bestD := tol
 	for _, ed := range e.Graph.Edges {
-		ax, ay, bx, by, ok := e.edgeEnds(ed)
+		rt, ok := e.edgeRoute(ed)
 		if !ok {
 			continue
 		}
-		k := newCurve(ax, ay, bx, by)
-		x0, y0, x1, y1 := k.bounds()
+		x0, y0, x1, y1 := rt.q.bounds()
 		if gx < x0-tol || gx > x1+tol || gy < y0-tol || gy > y1+tol {
 			continue
 		}
-		if d := k.dist(gx, gy); d <= bestD {
+		if d := rt.q.dist(gx, gy); d <= bestD {
 			best, bestD = ed, d
 		}
 	}
@@ -517,4 +527,21 @@ func (e *Editor) editEdge(id ID, f func(*Edge)) bool {
 	e.Graph.Apply(ch)
 	e.notify(ch, true)
 	return true
+}
+
+// SetEdgePath / SetEdgeMarkers / SetEdgeDash / SetEdgeAnimated 以可逆的 ChangeEditEdge 修改邊的外觀（進 History、觸發 OnChange）。
+func (e *Editor) SetEdgePath(id ID, t EdgeType) bool {
+	return e.editEdge(id, func(x *Edge) { x.Path = t })
+}
+
+func (e *Editor) SetEdgeMarkers(id ID, start, end MarkerKind) bool {
+	return e.editEdge(id, func(x *Edge) { x.StartMarker, x.EndMarker = start, end })
+}
+
+func (e *Editor) SetEdgeDash(id ID, dash [2]float32) bool {
+	return e.editEdge(id, func(x *Edge) { x.Dash = dash })
+}
+
+func (e *Editor) SetEdgeAnimated(id ID, on bool) bool {
+	return e.editEdge(id, func(x *Edge) { x.Animated = on })
 }

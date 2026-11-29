@@ -119,8 +119,8 @@ func TestLabelAndArrowPixelsWithOffset(t *testing.T) {
 		if !isCol(rc.X+2, rc.Y+rc.H/2, green) {
 			t.Errorf("zoom %v：pill 內側 (%v,%v) 應為背景色", z, rc.X+2, rc.Y+rc.H/2)
 		}
-		ax, ay, bx, by, _ := ed.edgeEnds(g.Edges[0])
-		_, tris := newCurve(ax, ay, bx, by).withArrows(ArrowBoth, ed.PortRadius, ed.ArrowSize)
+		rt, _ := ed.edgeRoute(g.Edges[0])
+		_, tris := rt.q.withArrows(true, true, rt.gs, rt.ge, ed.ArrowSize)
 		if len(tris) != 2 {
 			t.Fatalf("應有 2 個箭頭: %d", len(tris))
 		}
@@ -138,8 +138,8 @@ func TestLabelAndArrowPixelsWithOffset(t *testing.T) {
 	g.Edges[0].Arrow = ArrowNone
 	vp.Zoom = 1
 	tt.Frame()
-	ax, ay, bx, by, _ := ed.edgeEnds(g.Edges[0])
-	_, tris := newCurve(ax, ay, bx, by).withArrows(ArrowEnd, ed.PortRadius, ed.ArrowSize)
+	rt, _ := ed.edgeRoute(g.Edges[0])
+	_, tris := rt.q.withArrows(false, true, rt.gs, rt.ge, ed.ArrowSize)
 	a := tris[0]
 	if sx, sy := ed.GraphToScreen((a.Tx+2*a.Bx)/3-a.Uy*2, (a.Ty+2*a.By)/3+a.Ux*2); isCol(sx, sy, red) {
 		t.Error("ArrowNone 不應有箭頭")

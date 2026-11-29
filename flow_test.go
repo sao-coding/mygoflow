@@ -298,8 +298,7 @@ func TestConnect(t *testing.T) {
 
 func TestEdgeSelectAndTolerance(t *testing.T) {
 	h := newHarness(t)
-	ax, ay := h.g.Node("a").X+200, h.g.Node("a").Y+75
-	bx, by := h.g.Node("b").X, h.g.Node("b").Y+75
+	ax, ay, bx, by, _ := h.ed.edgeEnds(h.g.Edges[0])
 	mx, my := (ax+bx)/2, (ay+by)/2
 	sx, sy := h.ed.GraphToScreen(mx, my)
 	h.tt.ClickAt(sx, sy+3)
@@ -503,8 +502,9 @@ func TestAutoSize(t *testing.T) {
 		t.Errorf("固定寬度覆寫失敗: %vx%v", wb, hb)
 	}
 	ox, oy := h.ed.portPos(a, true, 0)
-	if !near(ox, a.X+wa) || !near(oy, a.Y+ha/2) {
-		t.Errorf("輸出埠位置 (%v,%v) 應為 (%v,%v)", ox, oy, a.X+wa, a.Y+ha/2)
+	wantY := a.Y + h.ed.HeaderHeight + (ha-h.ed.HeaderHeight)/2 // 預設埠均分「標題列以下」的高度
+	if !near(ox, a.X+wa) || !near(oy, wantY) {
+		t.Errorf("輸出埠位置 (%v,%v) 應為 (%v,%v)", ox, oy, a.X+wa, wantY)
 	}
 	h.vp.Zoom = 2
 	h.tt.Frame()
@@ -523,7 +523,7 @@ func TestAutoSize(t *testing.T) {
 	h.g.AddEdge(&Edge{From: PortRef{"a", "out"}, To: PortRef{"b", "in"}})
 	ax, ay, _, _, ok2 := h.ed.edgeEnds(h.g.Edges[0])
 	w3, h3 := h.ed.NodeSize(a)
-	if !ok2 || !near(ax, a.X+w3) || !near(ay, a.Y+h3/2) {
+	if !ok2 || !near(ax, a.X+w3) || !near(ay, a.Y+h.ed.HeaderHeight+(h3-h.ed.HeaderHeight)/2) {
 		t.Errorf("邊端點未用量測尺寸: (%v,%v)", ax, ay)
 	}
 	hx, hy := h.header("a")

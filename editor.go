@@ -41,8 +41,26 @@ type Editor struct {
 	DisableGrid bool
 	GridDots    bool    // true（預設）= 以點陣畫背景；false = 格線
 	EdgeWidth   float32 // 邊的線寬（圖單位），預設 2
-	NodeRadius  float32 // 節點圓角，預設 10
-	GridCache   bool    // 以 ui.NewCanvas 快取背景格線（見 docs/API.md 的量測）
+	// ReadOnly：不可新增/改接/刪除邊或節點（仍可移動節點、選取、pan/zoom）。用於唯讀圖表（如 ER 圖）。
+	ReadOnly bool
+	// 節點內容區（標題列下方）的內距與子元素間距，預設 8 / 6。想讓內容貼齊節點邊緣（如表格列）就設 0。
+	// 固定在內容某一列的埠（Port.Y）要用這兩個值算出位置。
+	BodyPadding, BodyGap float32
+	NodeRadius           float32 // 節點圓角，預設 6
+
+	// 節點卡片：NodeStyle 是全域預設樣式（Node.Style 可逐節點覆寫）；NodeTypes 讓 Node.Type 對應自訂渲染器。
+	NodeStyle NodeStyle
+	NodeTypes map[string]NodeRenderer
+
+	// 邊：EdgeType 是預設路徑型態（Edge.Path 可覆寫）；CornerRadius 是 EdgeSmoothStep 的圓角（圖單位，預設 8）；
+	// AnimationSpeed 是動畫虛線的流動速度（螢幕 px/秒，預設 40）；AnimationFPS 是動畫幀率上限（預設 30）；
+	// SideHysteresis：SideBoth 埠換邊所需的水平位移門檻（圖單位，預設 24）。
+	EdgeType       EdgeType
+	CornerRadius   float32
+	AnimationSpeed float32
+	AnimationFPS   float32
+	SideHysteresis float32
+	GridCache      bool // 以 ui.NewCanvas 快取背景格線（見 docs/API.md 的量測）
 
 	Minimap      bool       // 顯示右下角 minimap
 	MinimapSize  [2]float32 // 預設 {180, 120}
@@ -121,7 +139,9 @@ type Editor struct {
 		dots bool
 	}
 	applying   bool
-	labelRects map[ID]ui.Rect // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
+	labelRects map[ID]ui.Rect       // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
+	sideChoice map[sideKey]PortSide // SideBoth 埠每條邊上一次選的側（遲滯用）
+	used       map[useKey]bool      // 本幀被邊使用的埠側
 }
 
 // NewEditor 建立編輯器。vp 的 Zoom 為 0 時視為 1。
@@ -130,20 +150,19 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	if vp.Zoom == 0 {
 		vp.Zoom = 1
 	}
-	e.Style = Style{
-		Background: ui.RGB(24, 26, 31), Grid: ui.RGB(62, 67, 82), Edge: ui.RGB(130, 140, 160),
-		EdgeSelected: ui.RGB(255, 190, 60), NodeBackground: ui.RGB(40, 44, 54), Header: ui.RGB(70, 90, 140),
-		HeaderText: ui.RGB(235, 238, 245), Port: ui.RGB(90, 200, 140), Selection: ui.RGB(255, 190, 60),
-		NodeBorder: ui.RGBA(255, 255, 255, 0.10), NodeShadow: ui.RGBA(0, 0, 0, 0.45), MinimapBorder: ui.RGBA(255, 255, 255, 0.12),
-		EdgeLabel: ui.RGB(235, 238, 245), EdgeLabelBackground: ui.RGB(52, 57, 70), PortLabel: ui.RGB(190, 196, 210),
-		MinimapBackground: ui.RGBA(10, 11, 14, 0.85), MinimapNode: ui.RGB(110, 130, 180), MinimapView: ui.RGB(255, 190, 60),
-	}
+	e.Style = DarkStyle()
 	e.MinZoom, e.MaxZoom, e.ZoomSpeed = 0.2, 4, 0.01
-	e.HeaderHeight, e.PortRadius, e.HitTolerance, e.PortSnap = 28, 6, 6, 16
+	e.HeaderHeight, e.PortRadius, e.HitTolerance, e.PortSnap = 28, 5, 6, 16
 	e.DefaultWidth, e.DefaultHeight, e.MinNodeWidth = 200, 120, 160
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
-	e.EdgeWidth, e.NodeRadius, e.GridDots = 2, 10, true
+	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
+	e.EdgeType, e.CornerRadius, e.SideHysteresis = EdgeBezier, 8, 24
+	e.AnimationSpeed, e.AnimationFPS = 40, 30
+	e.NodeStyle = NodeStyle{Header: HeaderPlain}
+	e.sideChoice = map[sideKey]PortSide{}
+	e.used = map[useKey]bool{}
+	e.BodyPadding, e.BodyGap = 8, 6
 	e.PortLabelSize, e.PortRowHeight = 12, 22
 	e.labelRects = map[ID]ui.Rect{}
 	e.pos = map[ID][2]float32{}
@@ -251,36 +270,6 @@ func hasPortLabels(n *Node) bool {
 	return false
 }
 
-func (e *Editor) portPos(n *Node, out bool, i int) (float32, float32) {
-	w, h := e.NodeSize(n)
-	x := n.X
-	if out {
-		x = n.X + w
-	}
-	if hasPortLabels(n) { // 列式：不依賴量測高度，位置由 layout 規則直接決定
-		return x, n.Y + e.HeaderHeight + e.PortRowHeight*(float32(i)+0.5)
-	}
-	cnt := len(n.Inputs)
-	if out {
-		cnt = len(n.Outputs)
-	}
-	return x, n.Y + h*float32(i+1)/float32(cnt+1)
-}
-
-func (e *Editor) edgeEnds(ed *Edge) (ax, ay, bx, by float32, ok bool) {
-	f, t := e.Graph.Node(ed.From.Node), e.Graph.Node(ed.To.Node)
-	if f == nil || t == nil {
-		return
-	}
-	i, j := portIndex(f.Outputs, ed.From.Port), portIndex(t.Inputs, ed.To.Port)
-	if i < 0 || j < 0 {
-		return
-	}
-	ax, ay = e.portPos(f, true, i)
-	bx, by = e.portPos(t, false, j)
-	return ax, ay, bx, by, true
-}
-
 // FitView 讓所有節點完整落在上一幀的畫布內（留 pad 螢幕 px 邊）。畫布尚未量測時不動作。
 func (e *Editor) FitView(pad float32) {
 	if len(e.Graph.Nodes) == 0 || e.size[0] <= 0 {
@@ -349,6 +338,7 @@ func (e *Editor) View(c *ui.Context) {
 		world.DrawOver(e.drawHandles)
 		world.Children(func() {
 			e.built = 0
+			e.markUsed() // 先算出每條邊用的埠側（SideBoth 埠據此決定畫哪一側的圓點）
 			for _, n := range e.Graph.Nodes {
 				w, h := e.NodeSize(n)
 				if !e.DisableCull && !e.visible(n.X, n.Y, n.X+w, n.Y+h, 50) {
@@ -375,214 +365,6 @@ func (e *Editor) visible(x0, y0, x1, y1, margin float32) bool {
 	return x1 >= vx0 && x0 <= vx1 && y1 >= vy0 && y0 <= vy1
 }
 
-func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
-	v := e.Viewport
-	var labeled []labelItem
-	clear(e.labelRects)
-	if !e.DisableGrid {
-		e.drawGrid(p, r)
-	}
-	// 邊與 world 元素用同一個 transform，原點同為畫布左上角。
-	p.Transform(e.transform(), r.X, r.Y, func() {
-		for _, ed := range e.Graph.Edges {
-			if e.conn.re == ed {
-				continue // 改接中：以預覽取代
-			}
-			ax, ay, bx, by, ok := e.edgeEnds(ed)
-			if !ok {
-				continue
-			}
-			k := newCurve(ax, ay, bx, by)
-			x0, y0, x1, y1 := k.bounds()
-			if !e.DisableCull && !e.visible(x0, y0, x1, y1, 20) {
-				continue
-			}
-			col, w := e.edgeColor(ed), e.EdgeWidth
-			sel := e.sel.HasEdge(ed.ID)
-			e.strokeEdge(p, k, ed.Arrow, w, col, r, sel)
-			if ed.Label != "" {
-				labeled = append(labeled, labelItem{ed, k, col})
-			}
-		}
-		if e.conn.on {
-			if f := e.Graph.Node(e.conn.fixed.Node); f != nil {
-				if e.conn.fixedOut {
-					if i := portIndex(f.Outputs, e.conn.fixed.Port); i >= 0 {
-						ax, ay := e.portPos(f, true, i)
-						p.StrokePath(newCurve(ax, ay, e.conn.x, e.conn.y).path(r.X, r.Y), 2, e.previewColor(f, true, i))
-					}
-				} else if i := portIndex(f.Inputs, e.conn.fixed.Port); i >= 0 {
-					bx, by := e.portPos(f, false, i)
-					p.StrokePath(newCurve(e.conn.x, e.conn.y, bx, by).path(r.X, r.Y), 2, e.previewColor(f, false, i))
-				}
-			}
-		}
-	})
-	_ = v
-	e.drawEdgeLabels(p, r, labeled)
-	if e.box.on {
-		x0, x1 := min(e.box.x0, e.box.x1), max(e.box.x0, e.box.x1)
-		y0, y1 := min(e.box.y0, e.box.y1), max(e.box.y0, e.box.y1)
-		rr := ui.Rect{X: r.X + x0, Y: r.Y + y0, W: x1 - x0, H: y1 - y0}
-		p.Fill(rr, ui.RGBA(255, 190, 60, 0.12), 0)
-		p.Stroke(rr, e.Style.Selection, 0, 1)
-	}
-}
-
-// drawHandles 在節點上方畫「單選邊」兩端的改接把手（world 座標；r 為 world 的 layout 矩形）。
-func (e *Editor) drawHandles(p *ui.Painter, r ui.Rect) {
-	ed := e.singleEdge()
-	if ed == nil || e.conn.re == ed {
-		return
-	}
-	ax, ay, bx, by, ok := e.edgeEnds(ed)
-	if !ok {
-		return
-	}
-	rad := e.PortRadius + 3
-	for _, pt := range [][2]float32{{ax, ay}, {bx, by}} {
-		p.Stroke(ui.Rect{X: r.X + pt[0] - rad, Y: r.Y + pt[1] - rad, W: 2 * rad, H: 2 * rad}, e.Style.EdgeSelected, rad, 2)
-	}
-}
-
-func (e *Editor) nodeView(c *ui.Context, n *Node) {
-	st := e.Style
-	e.pos[n.ID] = [2]float32{n.X, n.Y}
-	box := ui.Box(c).Key(string(n.ID)).Absolute().Left(n.X).Top(n.Y).
-		Background(st.NodeBackground).Radius(e.NodeRadius).
-		Focusable().TabStop(false).FocusRing(false) // 按到節點非 widget 處時，焦點留在節點（Delete/Undo 才收得到）
-	if st.NodeShadow != zeroColor {
-		box = box.Shadow(0, 6, 18, 0, st.NodeShadow)
-	}
-	if e.sel.HasNode(n.ID) { // 選取：外圈柔光
-		box = box.Shadow(0, 0, 16, 2, ui.RGBA(st.Selection.R, st.Selection.G, st.Selection.B, 0.40))
-	}
-	if n.W > 0 {
-		box = box.Width(n.W)
-	} else {
-		box = box.MinWidth(e.MinNodeWidth)
-	}
-	if n.H > 0 {
-		box = box.Height(n.H)
-	}
-	// 量測：LayoutBounds 是上一幀、變形前的 layout 框。尺寸改變就再要一幀，埠與邊才會對上。
-	if lb := box.LayoutBounds(); lb.W > 0 {
-		m := [2]float32{lb.W, lb.H}
-		if old := e.meas[n.ID]; old != m {
-			e.meas[n.ID] = m
-			if n.W <= 0 || n.H <= 0 {
-				c.Invalidate()
-			}
-		}
-	}
-	box.ObserveInput(func(ev ui.InputEvent) {
-		// 只旁觀（不攔截）press 來處理選取；不碰焦點，焦點由 Focusable 的節點/widget 自然取得。
-		if ev.Kind != ui.InputPointerDown || ev.Button != 0 || e.onPort(n, ev.X, ev.Y) {
-			return // 按在埠上：留給埠的 handler（連線/改接），不改變選取（否則會清掉「選取的邊」這個改接前提）
-		}
-		switch {
-		case ev.Mods&(ui.Shift|ui.Ctrl) != 0:
-			e.ToggleNode(n.ID)
-		case !e.sel.HasNode(n.ID):
-			e.SelectNode(n.ID)
-		}
-	})
-	box.HandleInput(func(ev ui.InputEvent) bool {
-		// 此 handler 位於節點內所有 widget 的 hit chain 上：press 一律回傳 false（不搶 widget）；
-		// 只收鍵盤（節點有焦點時）與縮放（InputZoom 只送第一個有 handler 的元素，需轉交畫布）。
-		switch ev.Kind {
-		case ui.InputKeyDown:
-			return e.handleKey(ev)
-		case ui.InputZoom:
-			o := e.pos[n.ID]
-			return e.forward(ev, o[0]+ev.X, o[1]+ev.Y)
-		}
-		return false
-	})
-	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if e.sel.HasNode(n.ID) {
-			p.Stroke(r, st.Selection, e.NodeRadius, 2)
-		} else if st.NodeBorder != zeroColor {
-			p.Stroke(r, st.NodeBorder, e.NodeRadius, 1)
-		}
-	})
-	box.Children(func() {
-		col := ui.Column(c)
-		if n.W > 0 {
-			col = col.FillWidth()
-		}
-		if n.H > 0 {
-			col = col.FillHeight()
-		}
-		col.Children(func() {
-			hc := st.Header
-			if n.Color != zeroColor {
-				hc = n.Color
-			}
-			head := ui.Box(c).Height(e.HeaderHeight).FillWidth().Background(hc).Padding(6, 10).Radius(e.NodeRadius, e.NodeRadius, 0, 0)
-			head.HandleInput(func(ev ui.InputEvent) bool { return e.headerInput(n, ev) })
-			head.Children(func() { ui.Text(c, n.Title).FontSize(13).Bold().TextColor(st.HeaderText) })
-			if hasPortLabels(n) {
-				e.portRows(c, n)
-			}
-			body := ui.Column(c).Padding(8).Gap(6)
-			if n.H > 0 {
-				body = body.FillHeight().Clip()
-			}
-			if e.Content != nil {
-				body.Children(func() { e.Content(c, n) })
-			}
-		})
-		for i := range n.Inputs {
-			e.port(c, n, i, false)
-		}
-		for i := range n.Outputs {
-			e.port(c, n, i, true)
-		}
-	})
-}
-
-func (e *Editor) port(c *ui.Context, n *Node, i int, out bool) {
-	r := e.PortRadius
-	px, py := e.portPos(n, out, i)
-	ox, oy := px-n.X-r, py-n.Y-r // 埠元素左上角相對節點
-	pe := ui.Box(c).Absolute().Left(ox).Top(oy).Size(2*r, 2*r).Radius(r).Background(e.portColor(n, out, i)).Border(2, e.Style.NodeBackground)
-	var ref PortRef
-	if out {
-		ref = PortRef{n.ID, n.Outputs[i].ID}
-	} else {
-		ref = PortRef{n.ID, n.Inputs[i].ID}
-	}
-	pe.HandleInput(func(ev ui.InputEvent) bool {
-		// 事件座標 = 該元素的局部座標；圖座標 = build 時的元素圖座標 + 局部座標。
-		o := e.pos[n.ID]
-		gx, gy := o[0]+ox+ev.X, o[1]+oy+ev.Y
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button != 0 {
-				return false
-			}
-			e.beginConnect(ref, out, gx, gy)
-			return true
-		case ui.InputPointerMove:
-			if e.conn.on {
-				e.conn.x, e.conn.y = gx, gy
-			}
-			return true
-		case ui.InputPointerUp:
-			if e.conn.on {
-				e.conn.x, e.conn.y = gx, gy
-				if !ev.Canceled {
-					e.finishConnect()
-				}
-				e.conn.on, e.conn.re = false, nil
-			}
-			return true
-		}
-		return e.forward(ev, gx, gy)
-	})
-}
-
 // forward 把節點上的 handler 收到、但屬於畫布的輸入（滾輪、縮放）轉交畫布。
 // 原因：InputZoom 只會送給 hit chain 中第一個有 handler 的元素（ui/input.go zoom()），
 // 它不接就沒人收；滾輪雖會往外傳，這裡一併轉交以求一致。
@@ -594,97 +376,9 @@ func (e *Editor) forward(ev ui.InputEvent, gx, gy float32) bool {
 	return e.handleCanvas(ev)
 }
 
-// onPort 回報節點局部座標 (lx,ly) 是否落在該節點某個埠上（含 2px 餘裕）。
-func (e *Editor) onPort(n *Node, lx, ly float32) bool {
-	r := e.PortRadius + 2
-	for _, out := range []bool{false, true} {
-		cnt := len(n.Inputs)
-		if out {
-			cnt = len(n.Outputs)
-		}
-		for i := 0; i < cnt; i++ {
-			px, py := e.portPos(n, out, i)
-			if math.Hypot(float64(lx-(px-n.X)), float64(ly-(py-n.Y))) <= float64(r) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Origin 回傳上一幀畫布左上角在視窗中的位置。ScreenToGraph/GraphToScreen 與事件座標都是「畫布局部」座標，
 // 與 Tester 或視窗座標相差 Origin（畫布不在視窗左上角時，如上方有工具列）。
 func (e *Editor) Origin() (x, y float32) { return e.origin[0], e.origin[1] }
-
-// portRows 建立列式埠標籤：每列固定 PortRowHeight，左為輸入標籤、右為輸出標籤。
-// 埠圓點本身仍由 port() 以 portPos 的位置（列中央）絕對定位。
-func (e *Editor) portRows(c *ui.Context, n *Node) {
-	rows := max(len(n.Inputs), len(n.Outputs))
-	st := e.Style
-	label := func(ports []Port, i int) {
-		if i < len(ports) && ports[i].Label != "" {
-			ui.Text(c, ports[i].Label).FontSize(e.PortLabelSize).TextColor(st.PortLabel)
-		}
-	}
-	ui.Column(c).FillWidth().Children(func() {
-		for i := 0; i < rows; i++ {
-			ui.Row(c).FillWidth().Height(e.PortRowHeight).AlignItems(ui.Center).PaddingX(12).Children(func() {
-				label(n.Inputs, i)
-				ui.Box(c).Grow(1).MinWidth(16)
-				label(n.Outputs, i)
-			})
-		}
-	})
-}
-
-type labelItem struct {
-	ed  *Edge
-	k   curve
-	col ui.Color
-}
-
-// drawEdgeLabels 在螢幕空間畫標籤（固定字級、背景 pill），並記錄 pill 供點擊命中。
-func (e *Editor) drawEdgeLabels(p *ui.Painter, r ui.Rect, items []labelItem) {
-	v := e.Viewport
-	if len(items) == 0 || v.Zoom < e.EdgeLabelMinZoom {
-		return
-	}
-	for _, it := range items {
-		mx, my := it.k.at(0.5)
-		sx, sy := e.GraphToScreen(mx, my)
-		sp := ui.Span{Text: it.ed.Label, Size: e.EdgeLabelSize, Color: e.Style.EdgeLabel}
-		w, h := p.MeasureText(0, sp)
-		const padX, padY = 6, 2
-		pill := ui.Rect{X: sx - w/2 - padX, Y: sy - h/2 - padY, W: w + 2*padX, H: h + 2*padY}
-		win := ui.Rect{X: r.X + pill.X, Y: r.Y + pill.Y, W: pill.W, H: pill.H}
-		p.Fill(win, e.Style.EdgeLabelBackground, win.H/2)
-		if e.sel.HasEdge(it.ed.ID) {
-			p.Stroke(win, e.Style.EdgeSelected, win.H/2, 1.5)
-		} else {
-			p.Stroke(win, ui.RGBA(it.col.R, it.col.G, it.col.B, 0.55), win.H/2, 1) // 與邊同色的細框
-		}
-		p.RichText(win.X+padX, win.Y+padY, 0, sp)
-		e.labelRects[it.ed.ID] = pill
-	}
-}
-
-// strokeEdge 畫邊（含箭頭）。座標在 world 空間（已套 transform），所以 ArrowSize（圖單位）隨 zoom 縮放。
-// 筆劃被截到箭頭底邊，箭頭尖端停在埠圓邊緣；細節見 curve.withArrows。只影響繪製，不參與命中。
-func (e *Editor) strokeEdge(p *ui.Painter, k curve, kind ArrowKind, w float32, col ui.Color, r ui.Rect, glow bool) {
-	stroke, tris := k.withArrows(kind, e.PortRadius, e.ArrowSize)
-	sp := stroke.path(r.X, r.Y)
-	if glow { // 選取：同色的柔光底 + 加粗
-		p.StrokePath(sp, w+6, ui.RGBA(col.R, col.G, col.B, 0.28))
-		w += 1
-	}
-	p.StrokePath(sp, w, col)
-	for _, a := range tris {
-		hx, hy := -a.Uy*e.ArrowSize*0.45, a.Ux*e.ArrowSize*0.45
-		var path ui.Path
-		path.MoveTo(r.X+a.Tx, r.Y+a.Ty).LineTo(r.X+a.Bx+hx, r.Y+a.By+hy).LineTo(r.X+a.Bx-hx, r.Y+a.By-hy).Close()
-		p.FillPath(&path, col)
-	}
-}
 
 var zeroColor ui.Color
 

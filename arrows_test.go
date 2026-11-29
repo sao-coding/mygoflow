@@ -1,183 +1,400 @@
 package mygoflow
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func minDistToCurve(k curve, x, y float32) float32 {
-	best := float32(math.MaxFloat32)
-	px, py := k.at(0)
-	for i := 1; i <= 400; i++ {
-		qx, qy := k.at(float32(i) / 400)
-		if d := segDist(x, y, px, py, qx, qy); d < best {
-			best = d
-		}
-		px, py = qx, qy
-	}
-	return best
+var allTypes = []EdgeType{EdgeBezier, EdgeStraight, EdgeStep, EdgeSmoothStep}
+
+func typeName(t EdgeType) string {
+	return map[EdgeType]string{EdgeBezier: "bezier", EdgeStraight: "straight", EdgeStep: "step", EdgeSmoothStep: "smoothstep"}[t]
 }
 
-func angleBetween(ax, ay, bx, by float32) float64 {
+type routeCase struct {
+	name       string
+	ax, ay, da float32
+	bx, by, db float32
+}
+
+// 各種相對位置：從上方/下方彎入、目標在後方（逆向）、同一列太近、水平遠距、兩端同側、自我參照。
+var routeCases = []routeCase{
+	{"目標在右下", 300, 75, 1, 330, 375, -1},
+	{"目標在右上", 300, 475, 1, 380, 175, -1},
+	{"目標在左後方", 600, 175, 1, 100, 375, -1},
+	{"同一列且逆向", 600, 175, 1, 100, 175, -1},
+	{"太近", 300, 100, 1, 310, 108, -1},
+	{"水平遠距", 200, 175, 1, 700, 175, -1},
+	{"同在右側", 300, 100, 1, 340, 300, 1},
+	{"同在左側", 300, 100, -1, 260, 300, -1},
+	{"自我參照", 300, 100, 1, 300, 160, 1},
+}
+
+func mkPoly(typ EdgeType, c routeCase, zoom float32) poly {
+	return buildRoute(routeParams{typ: typ, ax: c.ax, ay: c.ay, da: c.da, bx: c.bx, by: c.by, db: c.db, radius: 8, zoom: zoom})
+}
+
+func angle(ax, ay, bx, by float32) float64 {
 	d := float64(ax*bx + ay*by)
 	return math.Acos(math.Max(-1, math.Min(1, d))) * 180 / math.Pi
 }
 
-// 兩端都有 tangent 的單位向量（數值微分）。
-func tangentAt(k curve, t float32) (float32, float32) {
-	const e = 0.002
-	x0, y0 := k.at(max(t-e, 0))
-	x1, y1 := k.at(min(t+e, 1))
-	return unit(x1-x0, y1-y0)
-}
-
-type arrowCase struct {
-	name      string
-	ax, ay    float32 // 輸出埠
-	bx, by    float32 // 輸入埠
-	wantSteep bool    // 終點附近的曲線明顯不是水平（舊 bug 的條件）
-}
-
-var arrowCases = []arrowCase{
-	{"從上方彎入（小 dx，使用者回報的情形）", 300, 75, 330, 375, true},
-	{"從下方彎入", 300, 475, 380, 175, true},
-	{"目標在來源左側（繞回）", 600, 175, 100, 375, false},
-	{"水平遠距", 200, 175, 700, 175, false},
-}
-
-// 純幾何：尖端在曲線上、距端點 = 埠半徑；底邊中心在曲線上；軸向沿曲線；筆劃在底邊結束。
-func TestArrowGeometryAttachedToCurve(t *testing.T) {
-	const r, L = 6, 10
-	for _, c := range arrowCases {
-		k := newCurve(c.ax, c.ay, c.bx, c.by)
-		stroke, tris := k.withArrows(ArrowBoth, r, L)
-		if len(tris) != 2 {
-			t.Fatalf("%s：應有 2 個箭頭", c.name)
-		}
-		end, start := tris[0], tris[1] // 先 End 後 Start
-		for i, a := range []arrowTri{end, start} {
-			name := []string{"終點", "起點"}[i]
-			if d := minDistToCurve(k, a.Tx, a.Ty); d > 0.2 {
-				t.Errorf("%s/%s：尖端離曲線 %v", c.name, name, d)
+// 各路徑型態：端點、離開/進入方向、正交線段、無零長度或折返重疊的線段。
+func TestRouteGeometryAllTypes(t *testing.T) {
+	for _, typ := range allTypes {
+		for _, c := range routeCases {
+			name := typeName(typ) + "/" + c.name
+			q := mkPoly(typ, c, 1)
+			if len(q.p) < 2 {
+				t.Errorf("%s：路徑太短", name)
+				continue
 			}
-			if d := minDistToCurve(k, a.Bx, a.By); d > 0.2 {
-				t.Errorf("%s/%s：底邊中心離曲線 %v", c.name, name, d)
+			if q.start() != (pt{c.ax, c.ay}) || q.end() != (pt{c.bx, c.by}) {
+				t.Errorf("%s：端點應為 a、b：%v %v", name, q.start(), q.end())
 			}
-			ex, ey := c.bx, c.by
-			if i == 1 {
-				ex, ey = c.ax, c.ay
-			}
-			if dd := math.Hypot(float64(a.Tx-ex), float64(a.Ty-ey)); dd < 0.85*r || dd > r+0.05 {
-				t.Errorf("%s/%s：尖端應在埠圓邊緣（距端點 ≈ %v），實際 %.2f", c.name, name, float32(r), dd)
-			}
-			if dd := math.Hypot(float64(a.Tx-a.Bx), float64(a.Ty-a.By)); dd < 0.9*L || dd > L+0.01 {
-				t.Errorf("%s/%s：箭頭長度 %.2f", c.name, name, dd)
-			}
-			// 軸向 = 由底指向尖端（弦）。弦方向是箭頭範圍內切線的平均，所以與「箭頭中點處」的曲線切線幾乎一致（<6°），
-			// 與尖端處瞬時切線的差距最多是曲率造成的一半（容許 <25°）。End：沿行進方向；Start：逆行進方向。
-			tt, _ := k.arcT(i == 0, r)
-			tm, _ := k.arcT(i == 0, r+L/2)
-			sign := float32(1)
-			if i == 1 {
-				sign = -1
-			}
-			tx, ty := tangentAt(k, tt)
-			mx, my := tangentAt(k, tm)
-			if ang := angleBetween(a.Ux, a.Uy, sign*mx, sign*my); ang > 6 {
-				t.Errorf("%s/%s：箭頭軸與中點切線夾角 %.1f° > 6°", c.name, name, ang)
-			}
-			if ang := angleBetween(a.Ux, a.Uy, sign*tx, sign*ty); ang > 25 {
-				t.Errorf("%s/%s：箭頭軸與尖端切線夾角 %.1f° > 25°", c.name, name, ang)
-			}
-			if c.wantSteep && i == 0 {
-				// 舊實作用端點瞬時切線（恆為水平 (1,0)），這些形狀下與曲線在尖端處的方向明顯不同
-				if ang := angleBetween(1, 0, a.Ux, a.Uy); ang < 3 {
-					t.Errorf("%s：此形狀的箭頭軸不該是水平（%.1f°）", c.name, ang)
+			for i := 1; i < len(q.p); i++ {
+				if q.cum[i] <= q.cum[i-1] {
+					t.Errorf("%s：第 %d 段長度為 0", name, i)
 				}
 			}
-		}
-		// 筆劃：從起點箭頭底邊中心到終點箭頭底邊中心，兩端都接在箭頭底邊
-		if math.Hypot(float64(stroke.bx-end.Bx), float64(stroke.by-end.By)) > 1e-3 {
-			t.Errorf("%s：筆劃終點 (%v,%v) 應是終點箭頭底邊中心 (%v,%v)", c.name, stroke.bx, stroke.by, end.Bx, end.By)
-		}
-		if math.Hypot(float64(stroke.ax-start.Bx), float64(stroke.ay-start.By)) > 1e-3 {
-			t.Errorf("%s：筆劃起點應是起點箭頭底邊中心", c.name)
-		}
-		// 筆劃子曲線上的點仍在原曲線上
-		for _, tt := range []float32{0.1, 0.5, 0.9} {
-			x, y := stroke.at(tt)
-			if d := minDistToCurve(k, x, y); d > 0.2 {
-				t.Errorf("%s：子曲線偏離原曲線 %v", c.name, d)
+			if typ == EdgeStraight {
+				if len(q.p) != 2 {
+					t.Errorf("%s：直線應只有 2 點", name)
+				}
+				continue
 			}
-		}
-	}
-	// 曲線太短：不畫箭頭、不截斷
-	short := curve{0, 0, 2, 0, 4, 0, 6, 0}
-	if s, tr := short.withArrows(ArrowEnd, r, L); len(tr) != 0 || s != short {
-		t.Error("過短的曲線不應畫箭頭/截斷")
-	}
-}
-
-// 像素：真的畫在視窗上，各 zoom 與畫布偏移下，箭頭內部是紅色、且筆劃在底邊之前是連續的紅線。
-func TestArrowPixelsAcrossZoomAndOffset(t *testing.T) {
-	for _, c := range arrowCases {
-		g := &Graph{}
-		a, b := mkNode("a", c.ax-200, c.ay-75), mkNode("b", c.bx, c.by-75)
-		g.AddNode(a)
-		g.AddNode(b)
-		g.AddEdge(&Edge{From: PortRef{"a", "out"}, To: PortRef{"b", "in"}, Arrow: ArrowEnd})
-		vp := &Viewport{}
-		ed := NewEditor(g, vp)
-		ed.Content = func(*ui.Context, *Node) {}
-		ed.DisableGrid = true
-		ed.Style.Edge = ui.RGB(255, 0, 0)
-		view := func(cx *ui.Context) {
-			ui.Column(cx).Fill().Children(func() {
-				ui.Box(cx).FillWidth().Height(44).Children(func() {})
-				ui.Box(cx).FillWidth().Grow(1).Children(func() { ed.View(cx) })
-			})
-		}
-		tt := ui.NewTester(view, 960, 600)
-		tt.Frame()
-		tt.Frame()
-		ox, oy := ed.Origin()
-		isRed := func(x, y float32) bool { // 3x3 鄰域內有「偏紅」像素（zoom 0.5 時 1px 抗鋸齒線只有約一半強度）
-			for dy := -1; dy <= 1; dy++ {
-				for dx := -1; dx <= 1; dx++ {
-					r, gg, b, _ := tt.Image().At(int(ox+x+0.5)+dx, int(oy+y+0.5)+dy).RGBA()
-					if r>>8 > 110 && int(r>>8) > int(gg>>8)+70 && int(r>>8) > int(b>>8)+70 {
-						return true
+			// 離開 a 時朝 da、進入 b 時朝 -db（垂直於埠所在的邊）
+			_, _, ux, uy := q.pointAt(0.01)
+			if ux*c.da < 0.9 || (typ != EdgeBezier && math.Abs(float64(uy)) > 0.05) {
+				t.Errorf("%s：起點離開方向 (%.2f,%.2f) 應朝 %v 水平", name, ux, uy, c.da)
+			}
+			_, _, ex, ey := q.pointAt(q.length() - 0.01)
+			if ex*(-c.db) < 0.9 || (typ != EdgeBezier && math.Abs(float64(ey)) > 0.05) {
+				t.Errorf("%s：終點進入方向 (%.2f,%.2f) 應朝 %v", name, ex, ey, -c.db)
+			}
+			if typ == EdgeStep {
+				for i := 1; i < len(q.p); i++ {
+					if q.p[i].x != q.p[i-1].x && q.p[i].y != q.p[i-1].y {
+						t.Errorf("%s：第 %d 段不是水平/垂直", name, i)
 					}
 				}
 			}
-			return false
-		}
-		for _, z := range []float32{0.5, 1, 2} {
-			vp.Zoom = z
-			vp.PanX, vp.PanY = 480-c.bx*z, 300-c.by*z // 讓終點在畫布中央
-			tt.Frame()
-			k := newCurve(c.ax, c.ay, c.bx, c.by)
-			stroke, tris := k.withArrows(ArrowEnd, ed.PortRadius, ed.ArrowSize)
-			tr := tris[0]
-			// 箭頭重心 ± 垂直偏移（<半寬）
-			cx, cy := (tr.Tx+2*tr.Bx)/3, (tr.Ty+2*tr.By)/3
-			off := float32(1.2) // 圖單位；zoom 0.5 時仍 > 0.5px
-			for _, s := range []float32{-off, off} {
-				sx, sy := ed.GraphToScreen(cx-tr.Uy*s, cy+tr.Ux*s)
-				if !isRed(sx, sy) {
-					t.Errorf("%s zoom %v：箭頭內部 (%.1f,%.1f) 應為紅", c.name, z, sx, sy)
-				}
-			}
-			// 筆劃在底邊前連續：沿筆劃子曲線每隔一段取樣都是紅
-			for _, f := range []float32{0.9, 0.97, 1} {
-				x, y := stroke.at(f)
-				sx, sy := ed.GraphToScreen(x, y)
-				if !isRed(sx, sy) {
-					t.Errorf("%s zoom %v：筆劃 t=%v 處 (%.1f,%.1f) 應為紅（筆劃要連到箭頭底邊）", c.name, z, f, sx, sy)
+			if typ == EdgeStep || typ == EdgeSmoothStep {
+				for i := 2; i < len(q.p); i++ { // 沒有折返（相鄰兩段方向相反 = 重疊）
+					ax, ay := unit(q.p[i-1].x-q.p[i-2].x, q.p[i-1].y-q.p[i-2].y)
+					bx, by := unit(q.p[i].x-q.p[i-1].x, q.p[i].y-q.p[i-1].y)
+					if ax*bx+ay*by < -0.99 {
+						t.Errorf("%s：第 %d 段折返重疊", name, i)
+					}
 				}
 			}
 		}
 	}
+	// 圓角：SmoothStep 的轉角被圓角取代，半徑越大路徑越短
+	c := routeCases[0]
+	step, smooth := mkPoly(EdgeStep, c, 1), mkPoly(EdgeSmoothStep, c, 1)
+	if len(smooth.p) <= len(step.p) || smooth.length() >= step.length() {
+		t.Errorf("SmoothStep 應有圓角（點更多、路徑更短）：%d/%d %v/%v", len(smooth.p), len(step.p), smooth.length(), step.length())
+	}
+	big := buildRoute(routeParams{typ: EdgeSmoothStep, ax: c.ax, ay: c.ay, da: c.da, bx: c.bx, by: c.by, db: c.db, radius: 30, zoom: 1})
+	if big.length() >= smooth.length() {
+		t.Error("半徑越大路徑越短")
+	}
+}
+
+// 箭頭與記號對齊路徑末段：尖端/底邊在路徑上、尖端距端點 = gap、軸向沿最後一段。
+func TestArrowsAndMarkersAlignedAllTypes(t *testing.T) {
+	const gap, L = 5, 10
+	for _, typ := range allTypes {
+		for _, c := range routeCases {
+			name := typeName(typ) + "/" + c.name
+			q := mkPoly(typ, c, 1)
+			if q.length() < 2*gap+2*L+0.01 {
+				continue // 路徑太短：不畫（由「太短」的案例單獨驗證）
+			}
+			stroke, tris := q.withArrows(true, true, gap, gap, L)
+			if len(tris) != 2 {
+				t.Errorf("%s：應有 2 個箭頭", name)
+				continue
+			}
+			for i, a := range tris {
+				if d := q.dist(a.Tx, a.Ty); d > 0.05 {
+					t.Errorf("%s/%d：尖端離路徑 %v", name, i, d)
+				}
+				if d := q.dist(a.Bx, a.By); d > 0.05 {
+					t.Errorf("%s/%d：底邊中心離路徑 %v", name, i, d)
+				}
+				end := q.end()
+				if i == 1 {
+					end = q.start()
+				}
+				if dd := math.Hypot(float64(a.Tx-end.x), float64(a.Ty-end.y)); dd > gap+0.05 || dd < 0.6*gap {
+					t.Errorf("%s/%d：尖端距端點 %.2f，期望 ≈ %d", name, i, dd, gap)
+				}
+				_, _, tx, ty := q.pointAt(q.length() - gap) // 軸向 ≈ 尖端處路徑的行進方向（End）或其反向（Start）
+				if i == 1 {
+					_, _, tx, ty = q.pointAt(gap)
+					tx, ty = -tx, -ty
+				}
+				if ang := angle(a.Ux, a.Uy, tx, ty); ang > 25 {
+					t.Errorf("%s/%d：箭頭軸與路徑切線夾角 %.1f°", name, i, ang)
+				}
+				if typ == EdgeStep && i == 0 {
+					if ang := angle(a.Ux, a.Uy, -c.db, 0); ang > 1 {
+						t.Errorf("%s：Step 的箭頭應與最後一段（水平）平行，夾角 %.1f°", name, ang)
+					}
+				}
+			}
+			if math.Hypot(float64(stroke.end().x-tris[0].Bx), float64(stroke.end().y-tris[0].By)) > 1e-3 {
+				t.Errorf("%s：筆劃應在箭頭底邊結束", name)
+			}
+			if q.length() < 2*(gap+2.4*L)+0.01 {
+				continue
+			}
+			for _, atStart := range []bool{false, true} { // ER 記號：雞爪
+				m, ok := q.marker(MarkerMany, atStart, gap, L)
+				if !ok {
+					t.Errorf("%s：路徑足夠長，雞爪應成立", name)
+					continue
+				}
+				if len(m.lines) != 3 {
+					t.Fatalf("%s：雞爪應有 3 條腳", name)
+				}
+				tipC := pt{m.lines[1][2], m.lines[1][3]} // 中心腳尖在路徑上；左右腳尖對稱且與中心共線
+				if d := q.dist(tipC.x, tipC.y); d > 0.05 {
+					t.Errorf("%s：中心腳尖離路徑 %v", name, d)
+				}
+				tipL, tipR := pt{m.lines[0][2], m.lines[0][3]}, pt{m.lines[2][2], m.lines[2][3]}
+				if math.Abs(math.Hypot(float64(tipL.x-tipC.x), float64(tipL.y-tipC.y))-math.Hypot(float64(tipR.x-tipC.x), float64(tipR.y-tipC.y))) > 0.01 {
+					t.Errorf("%s：左右腳不對稱", name)
+				}
+				if ang := angle(tipL.x-tipC.x, tipL.y-tipC.y, tipR.x-tipC.x, tipR.y-tipC.y); ang < 179 {
+					t.Errorf("%s：腳尖應共線（夾角 %.1f°）", name, ang)
+				}
+				if d := q.dist(m.lines[0][0], m.lines[0][1]); d > 0.05 {
+					t.Errorf("%s：雞爪頂點離路徑 %v", name, d)
+				}
+			}
+			if m, ok := q.marker(MarkerZeroOrMany, false, gap, L); ok {
+				if m.r <= 0 || q.dist(m.cx, m.cy) > 0.05 {
+					t.Errorf("%s：空心圓應在路徑上: %+v", name, m)
+				}
+			}
+			if m, ok := q.marker(MarkerOne, false, gap, L); !ok || len(m.lines) != 2 || m.r != 0 {
+				t.Errorf("%s：MarkerOne 應是兩條橫槓: %+v", name, m)
+			}
+			if m, ok := q.marker(MarkerZeroOrOne, false, gap, L); !ok || len(m.lines) != 1 || m.r <= 0 {
+				t.Errorf("%s：MarkerZeroOrOne 應是一條橫槓 + 圓: %+v", name, m)
+			}
+		}
+	}
+	short := newPoly([]pt{{0, 0}, {6, 0}}) // 太短：不畫
+	if _, ok := short.marker(MarkerMany, false, gap, L); ok {
+		t.Error("太短的路徑不畫記號")
+	}
+	if s, tr := short.withArrows(false, true, gap, gap, L); len(tr) != 0 || s.length() != short.length() {
+		t.Error("太短的路徑不畫箭頭、不截斷")
+	}
+}
+
+// 兩個節點、一條邊（紅色），畫布下移 44px。
+func offsetPair(typ EdgeType, mutate func(*Edge)) (*Graph, *Viewport, *Editor, *ui.Tester) {
+	g := &Graph{}
+	g.AddNode(mkNode("a", 0, 60))
+	g.AddNode(mkNode("b", 400, 260))
+	ed := &Edge{From: PortRef{"a", "out"}, To: PortRef{"b", "in"}, Path: typ}
+	if mutate != nil {
+		mutate(ed)
+	}
+	g.AddEdge(ed)
+	vp := &Viewport{}
+	e := NewEditor(g, vp)
+	e.Content = func(*ui.Context, *Node) {}
+	e.DisableGrid = true
+	e.Style.Edge = ui.RGB(255, 0, 0)
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Box(c).FillWidth().Height(44).Children(func() {})
+			ui.Box(c).FillWidth().Grow(1).Children(func() { e.View(c) })
+		})
+	}
+	tt := ui.NewTester(view, 960, 600)
+	tt.Frame()
+	tt.Frame()
+	return g, vp, e, tt
+}
+
+func redAt(tt *ui.Tester, x, y float32) bool { // 3x3 鄰域內有「偏紅」像素（zoom 0.5 時 1px 抗鋸齒線只有約一半強度）
+	for dy := -1; dy <= 1; dy++ {
+		for dx := -1; dx <= 1; dx++ {
+			r, g, b, _ := tt.Image().At(int(x+0.5)+dx, int(y+0.5)+dy).RGBA()
+			if r>>8 > 110 && int(r>>8) > int(g>>8)+70 && int(r>>8) > int(b>>8)+70 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// 像素：各路徑型態、zoom 0.5/1/2、畫布偏移下，路徑上的點是邊色、箭頭內部是邊色、雞爪腳中點是邊色。
+func TestEdgeTypesPixelsAcrossZoomAndOffset(t *testing.T) {
+	for _, typ := range allTypes {
+		for _, mk := range []struct {
+			name string
+			f    func(*Edge)
+		}{
+			{"箭頭", func(e *Edge) { e.Arrow = ArrowEnd }},
+			{"雞爪", func(e *Edge) { e.StartMarker, e.EndMarker = MarkerMany, MarkerOne }},
+		} {
+			_, vp, e, tt := offsetPair(typ, mk.f)
+			ox, oy := e.Origin()
+			for _, z := range []float32{0.5, 1, 2} {
+				vp.Zoom = z
+				vp.PanX, vp.PanY = 480-300*z, 230-200*z // 讓路徑中段落在畫布中央（各 zoom 都不出視窗）
+				tt.Frame()
+				tt.Frame()
+				rt, ok := e.edgeRoute(e.Graph.Edges[0])
+				if !ok {
+					t.Fatal("route")
+				}
+				name := fmt.Sprintf("%s/%s/zoom %v", typeName(typ), mk.name, z)
+				for _, f := range []float32{0.3, 0.5, 0.7} { // 路徑上 30%、50%、70% 的點
+					x, y, _, _ := rt.q.pointAt(rt.q.length() * f)
+					sx, sy := e.GraphToScreen(x, y)
+					if !redAt(tt, ox+sx, oy+sy) {
+						t.Errorf("%s：路徑 %.0f%% 處 (%.1f,%.1f) 應為邊色", name, f*100, ox+sx, oy+sy)
+					}
+				}
+				if mk.name == "箭頭" {
+					_, tris := rt.q.withArrows(false, true, rt.gs, rt.ge, e.ArrowSize)
+					a := tris[0]
+					cx, cy := (a.Tx+2*a.Bx)/3, (a.Ty+2*a.By)/3
+					for _, s := range []float32{-1.2, 1.2} {
+						sx, sy := e.GraphToScreen(cx-a.Uy*s, cy+a.Ux*s)
+						if !redAt(tt, ox+sx, oy+sy) {
+							t.Errorf("%s：箭頭內部 (%.1f,%.1f) 應為邊色", name, ox+sx, oy+sy)
+						}
+					}
+				} else {
+					m, ok := rt.q.marker(MarkerMany, true, rt.gs, e.ArrowSize) // 起點是雞爪，終點是兩條橫槓
+					if !ok {
+						t.Fatalf("%s：雞爪應成立", name)
+					}
+					for _, l := range m.lines {
+						sx, sy := e.GraphToScreen((l[0]+l[2])/2, (l[1]+l[3])/2)
+						if !redAt(tt, ox+sx, oy+sy) {
+							t.Errorf("%s：雞爪腳中點 (%.1f,%.1f) 應為邊色", name, ox+sx, oy+sy)
+						}
+					}
+					if m2, ok := rt.q.marker(MarkerOne, false, rt.ge, e.ArrowSize); ok {
+						for _, l := range m2.lines {
+							sx, sy := e.GraphToScreen((l[0]+l[2])/2, (l[1]+l[3])/2)
+							if !redAt(tt, ox+sx, oy+sy) {
+								t.Errorf("%s：MarkerOne 橫槓中點 (%.1f,%.1f) 應為邊色", name, ox+sx, oy+sy)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// 命中：各路徑型態、各 zoom：點在路徑上選到；記號/箭頭不影響命中。
+func TestEdgeHitAllTypesAndMarkersDoNotAffect(t *testing.T) {
+	for _, typ := range allTypes {
+		for _, z := range []float32{0.5, 1, 2} {
+			name := fmt.Sprintf("%s/zoom %v", typeName(typ), z)
+			g, vp, e, tt := offsetPair(typ, nil)
+			vp.Zoom, vp.PanX, vp.PanY = z, 40, 10
+			tt.Frame()
+			ed := g.Edges[0]
+			rt, _ := e.edgeRoute(ed)
+			x, y, _, _ := rt.q.pointAt(rt.q.length() * 0.5)
+			if e.hitEdge(x, y) != ed {
+				t.Errorf("%s：路徑中點應命中", name)
+			}
+			var pts [][2]float32
+			for i := 0; i <= 40; i++ {
+				px, py, _, _ := rt.q.pointAt(rt.q.length() * float32(i) / 40)
+				pts = append(pts, [2]float32{px + 4/z, py - 5/z}, [2]float32{px, py}, [2]float32{px + 12/z, py + 12/z})
+			}
+			hits := func() (r []bool) {
+				for _, p := range pts {
+					r = append(r, e.hitEdge(p[0], p[1]) != nil)
+				}
+				return
+			}
+			ed.StartMarker, ed.EndMarker, ed.Arrow = MarkerNone, MarkerNone, ArrowNone
+			a := hits()
+			ed.StartMarker, ed.EndMarker, ed.Arrow = MarkerZeroOrMany, MarkerOne, ArrowBoth
+			b := hits()
+			for i := range a {
+				if a[i] != b[i] {
+					t.Fatalf("%s：點 %v 的命中受記號影響", name, pts[i])
+				}
+			}
+			ox, oy := e.Origin() // 點擊選取（視窗座標 = origin + 畫布局部）
+			sx, sy := e.GraphToScreen(x, y)
+			tt.ClickAt(ox+sx, oy+sy)
+			if !e.Selection().HasEdge(ed.ID) {
+				t.Errorf("%s：點路徑應選到邊: %+v", name, e.Selection())
+			}
+		}
+	}
+}
+
+func mustRoute(t *testing.T, e *Editor, ed *Edge) route {
+	r, ok := e.edgeRoute(ed)
+	if !ok {
+		t.Fatal("route")
+	}
+	return r
+}
+
+// 標籤在路徑弧長中點；Editor.EdgeType 預設與 Edge.Path 覆寫；連線預覽使用預設型態。
+func TestEdgeTypeDefaultsLabelAndPreview(t *testing.T) {
+	g, _, e, tt := offsetPair(EdgeDefault, func(ed *Edge) { ed.Label = "mid" })
+	if e.EdgeType != EdgeBezier {
+		t.Fatal("預設應為貝茲")
+	}
+	ed := g.Edges[0]
+	e.EdgeType = EdgeStraight
+	if n := len(mustRoute(t, e, ed).q.p); n != 2 {
+		t.Errorf("Editor.EdgeType=Straight 時應為 2 點: %d", n)
+	}
+	ed.Path = EdgeSmoothStep
+	if len(mustRoute(t, e, ed).q.p) <= 2 {
+		t.Error("Edge.Path 應覆寫 Editor.EdgeType")
+	}
+	ed.Path = EdgeDefault
+	e.EdgeType = EdgeBezier
+	for _, typ := range allTypes {
+		ed.Path = typ
+		tt.Frame()
+		tt.Frame()
+		rt := mustRoute(t, e, ed)
+		mx, my, _, _ := rt.q.pointAt(rt.q.length() / 2)
+		sx, sy := e.GraphToScreen(mx, my)
+		rc, ok := e.labelRects[ed.ID]
+		if !ok {
+			t.Fatalf("%s：應有標籤", typeName(typ))
+		}
+		if math.Abs(float64(rc.X+rc.W/2-sx)) > 1 || math.Abs(float64(rc.Y+rc.H/2-sy)) > 1 {
+			t.Errorf("%s：標籤中心 (%v,%v) 應在路徑中點 (%v,%v)", typeName(typ), rc.X+rc.W/2, rc.Y+rc.H/2, sx, sy)
+		}
+	}
+	e.EdgeType = EdgeSmoothStep
+	ox, oy := e.Origin()
+	px, py := e.portPos(g.Node("a"), true, 0)
+	sx, sy := e.GraphToScreen(px, py)
+	tt.Press(ox+sx, oy+sy)
+	tt.Move(ox+sx+120, oy+sy+90)
+	if !e.conn.on {
+		t.Error("預覽中")
+	}
+	tt.Release(ox+sx+120, oy+sy+90)
 }

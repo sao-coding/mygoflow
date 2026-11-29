@@ -46,24 +46,41 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 
 - 平移（拖拽、滚动）、缩放（pinch、Ctrl+滚轮；以光标为锚点、有上下限）、`FitView`
 - 节点内可放真实 widget（Button、TextInput…）；节点尺寸可自动贴合内容或固定
-- 贝塞尔曲线边、拖拽连线（含反向）、连线验证、边改接、边选中
-- 边标签、箭头、端口标签
+- 边路径类型（贝塞尔、直线、折线、圆角折线）、拖拽连线（含反向）、连线验证、边改接、边选中、自引用
+- 虚线与动画边、边标签、箭头与 ER 基数标记（一／多／零或一／零或多）、端口标签
+- 端口可固定在内容的某一行，并自动选左／右侧
+- 干净的默认节点卡片（深色／浅色）、`NodeStyle` 样式（编辑器与逐节点）、自定义节点类型（`Editor.NodeTypes`，整张卡片自己画）
 - 多选（Shift/Ctrl 点击、框选）、群组拖拽、Delete 删除
 - 可逆的 `Change` 变更流（`OnChange`）和可选的 `History`（undo/redo）
 - 网格吸附、minimap、背景网格、视口裁剪（可处理数千节点）
 
 完整 API：[docs/API.md](docs/API.md)。
 
-## 运行示例
+## 示例
+
+两个示例都与库在同一个 Go module 中，因此可直接在各自目录内使用 `go tool mygo`。
+
+### 带 inspector 侧栏的 AI 工作流编辑器 — [`examples/basic`](examples/basic)
+
+![AI 工作流编辑器](docs/screenshot.png)
 
 ```sh
 cd examples/basic
 go tool mygo dev
 ```
 
-示例与库在同一个 Go module 中，因此可直接在 `examples/basic` 内使用 `go tool mygo`。
+Prompt → 知识库 → 语言模型 → 安全过滤 → 输出。节点保持紧凑，只放最常用的控件（Select、Slider、Switch、TextInput）；完整设置在右侧固定宽度的 **inspector 侧栏**（标题、类别、所有字段，编辑实时作用在同一份状态）。多选显示摘要、无选中显示整张图摘要、选中边则显示起点/终点、类型、标签和箭头。输出节点的预览实时反映上游设置。端口和边按数据类型着色（且只能连接相同类型），节点标题栏按类别着色；工具栏有 Undo/Redo、缩放百分比、Fit、Snap。
 
-示例是“AI 工作流”编辑器（Prompt → 知识库 → 语言模型 → 安全过滤 → 输出）：节点内是真实的 Select、Slider、Switch、TextInput，输出节点的预览会实时反映上游设置。端口和边按数据类型着色（且只能连接相同类型），节点标题栏按类别着色；工具栏有 Undo/Redo、缩放百分比、Fit、Snap。
+### 数据库 ER 图 — [`examples/erd`](examples/erd)
+
+![ER 图](docs/erd.png)
+
+```sh
+cd examples/erd
+go tool mygo dev
+```
+
+6 张数据表，每张一个节点、每个字段一行（PK/FK 徽章、类型、可为 NULL 标记）。外键是从 FK 那一行连到被引用 PK 那一行的边，标签 `1:N`，箭头指向被引用的表。端口固定在各行（`Port.Y`），并按两表相对位置自动选左或右侧（`Port.Side`），所以拖动数据表时边会换边、仍精准落在正确的行。图为只读（`Editor.ReadOnly`）。
 
 ## 开发
 

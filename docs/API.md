@@ -2,7 +2,7 @@
 
 Package `github.com/sao-coding/mygoflow`. Built against MyGo v0.10.0.
 
-Example: [`examples/basic`](../examples/basic).
+Examples: [`examples/basic`](../examples/basic) (AI workflow editor with an inspector sidebar) and [`examples/erd`](../examples/erd) (database ER diagram).
 
 ## Concepts
 
@@ -20,6 +20,9 @@ type ID string
 type Port struct {
     ID, Label string // non-empty Label switches the node to row layout
     Color     color  // zero = Style.Port
+    Side      PortSide // SideAuto (inputs left, outputs right), SideLeft, SideRight, SideBoth (nearer side per edge)
+    Y         float32  // > 0: anchor the port Y graph units below the node top (e.g. a table column row)
+    Hidden    bool     // no dot, not draggable, but edges still attach at its position
 }
 
 type PortRef struct {
@@ -33,7 +36,9 @@ type Node struct {
     X, Y   float32 // graph coordinates
     W, H   float32 // 0 = fit content on that axis; >0 = fixed (either axis alone is fine)
     Inputs, Outputs []Port
-    Color  color   // header color; zero = Style.Header
+    Color  color   // category color: a dot in the plain header, the bar in HeaderColored
+    Type   string  // selects a custom renderer from Editor.NodeTypes; empty = built-in card
+    Style  *NodeStyle // per-node override of Editor.NodeStyle (only the fields you set)
     Data   any     // yours
 }
 
@@ -43,6 +48,11 @@ type Edge struct {
     Label    string
     Arrow    ArrowKind // ArrowNone, ArrowEnd, ArrowStart, ArrowBoth
     Color    color     // zero = source port's Color, then Style.Edge
+    StartMarker, EndMarker MarkerKind // MarkerNone/Arrow/One/Many/ZeroOrOne/ZeroOrMany; zero = derive from Arrow
+    Path     EdgeType   // EdgeDefault (= Editor.EdgeType), EdgeBezier, EdgeStraight, EdgeStep, EdgeSmoothStep
+    Radius   float32    // corner radius for EdgeSmoothStep; 0 = Editor.CornerRadius
+    Dash     [2]float32 // {dash, gap} in screen px; zero = solid
+    Animated bool       // dashes flow from source to target
 }
 
 type Graph struct {
@@ -86,8 +96,15 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | Field | Default / note |
 |---|---|
 | `Style` | Colors: `Header`, `Port`, `Edge`, `Grid`, `NodeBorder`, `NodeShadow`, `MinimapBorder`, `EdgeLabel`, `EdgeLabelBackground`, `PortLabel`. A transparent border/shadow turns it off. |
-| `NodeRadius`, `EdgeWidth` | 10, 2 |
+| `NodeRadius`, `EdgeWidth` | 6, 1.75 |
+| `NodeStyle`, `NodeTypes` | Default card style (see "Node cards and styling") and the custom renderers by `Node.Type` (see "Custom nodes") |
+| `EdgeType`, `CornerRadius` | Default path type (`EdgeBezier`) and the corner radius of `EdgeSmoothStep` (8) |
+| `AnimationSpeed`, `AnimationFPS` | Animated-edge flow speed in screen px/s (40) and frame-rate cap (30) |
+| `SideHysteresis` | Horizontal center distance (graph units) a `SideBoth` port needs before it changes side (24) |
 | `HeaderHeight`, `PortRadius` | Node header height, port dot radius. |
+| `BodyPadding`, `BodyGap` | 8, 6. Padding and gap of the content area under the header. Set both to 0 when content rows must be flush with the node edge (so `Port.Y` can be computed exactly). |
+| `ReadOnly` | No connect, reconnect or delete; nodes can still be moved and selected, and pan/zoom work. For read-only diagrams. |
+| `CanvasSize()` | Last measured canvas size in screen px. Updates when the window or a surrounding sidebar resizes the canvas; re-`FitView` on change. |
 | `PortRowHeight`, `PortLabelSize` | 22, 12 (row layout when any port has a label) |
 | `EdgeLabelSize`, `EdgeLabelMinZoom` | 12, 0.4 (labels are hidden below this zoom) |
 | `ArrowSize` | 10 graph units; scales with zoom |
@@ -115,7 +132,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
-- Edge editing: `SetEdgeLabel(id, s)`, `SetEdgeArrow(id, k)` (both reversible and recorded)
+- Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
@@ -163,12 +180,73 @@ Clicking on a node's body focuses the node (so Delete works) without stealing fo
 
 **Port labels.** If any port on a node has a `Label`, the node uses row layout: below the header, row *i* holds input *i* on the left and output *i* on the right, each `PortRowHeight` tall. Labels count toward auto-size. When inputs and outputs differ in number, the extra side stays empty.
 
+**Port placement.** By default input *i* sits on the left and output *i* on the right, evenly spaced (or in rows when labeled). `Port.Side` moves a port to the other edge, and the edge's bezier leaves/enters horizontally toward that side, so a left-side output curves out to the left. `Port.Y` pins a port to a vertical offset from the node top instead of the automatic spacing. Together they anchor a port to a specific row of your content, as in `examples/erd`: set `BodyPadding = BodyGap = 0`, give each row a fixed height `rowH`, and use `Y = HeaderHeight + i*rowH + rowH/2`. Because `Y` is a graph-space number rather than a measured position, edges stay on the right row at every zoom and after moving nodes, and the node still auto-fits its content. A port may be `Hidden`; arrowheads at hidden ports touch the node edge directly. To pick the left or right port by relative node position, change the edge's `From.Port` / `To.Port` and toggle `Hidden` in your view function (the ER example does this every frame; the edge keeps its ID).
+
+**Inspector sidebars.** A sidebar is plain user code: read `Editor.Selection()` each frame, look up nodes in your `Graph`, and edit the same state your `Content` function edits. Edge label/arrow edits should go through `SetEdgeLabel` / `SetEdgeArrow` so they are undoable. See `examples/basic/sidebar.go`.
+
 **Edges.**
-- Edge color falls back to the source port's `Color`, then `Style.Edge`. A selected edge is drawn with a soft glow and thicker stroke, keeping its color.
+- Edge color falls back to the source port's `Color`, then `Style.Edge`. A selected edge is drawn in `Style.EdgeSelected` with a slightly thicker stroke (no glow).
 - Labels sit at the curve midpoint at a fixed screen font size and hide below `EdgeLabelMinZoom`. Clicking the label selects the edge.
 - Arrowheads are filled triangles that scale with zoom. The tip touches the port edge and the stroke ends at the arrow base. Curves too short to fit an arrow draw without one. Arrowheads do not affect hit testing.
 
 **Minimap.** The mapped world is the bounding box of the nodes only, so panning does not rescale it. Nodes that have never been drawn use the default size until they are first measured.
+
+## Edge paths, markers, dashes and animation
+
+**Path types.** `Edge.Path` (or the editor-wide `Editor.EdgeType`) selects `EdgeBezier` (default), `EdgeStraight`, `EdgeStep` (orthogonal) or `EdgeSmoothStep` (orthogonal with rounded corners; `Edge.Radius` / `Editor.CornerRadius`, default 8 graph units, so it scales with zoom like everything else in the graph). Every path is built as a polyline, so arc-length midpoints, tangents, sub-paths, hit testing, markers and dashes behave the same for all types. Orthogonal paths leave and enter perpendicular to the port's side (horizontally for left/right ports). Three layouts are used: a Z (target ahead), an S that steps out and around (target behind or too close; a same-row reversal drops below instead of doubling back over itself) and a C (both ends on the same side, including self-references). Segments with zero length or that overlap are removed. Labels sit at the arc-length midpoint. The connection-drag preview uses `Editor.EdgeType`. The minimap shows nodes only, so it does not depend on path types.
+
+**Markers.** `Edge.StartMarker` / `EndMarker` draw an end marker at the source / target end, aligned with the path's tangent there and sized by `Editor.ArrowSize` (graph units, scales with zoom): `MarkerArrow` (filled triangle, the stroke ends at its base), `MarkerOne` (two bars), `MarkerMany` (crow's foot), `MarkerZeroOrOne` (bar and hollow circle) and `MarkerZeroOrMany` (crow's foot and hollow circle). `Edge.Arrow` is kept: an unset marker falls back to it (`ArrowEnd` = `EndMarker: MarkerArrow`). The tip touches the port edge, or the node edge when the port is `Hidden`. Markers never affect hit testing, and are skipped on paths too short to fit them.
+
+**Dashes.** `Edge.Dash = {dash, gap}` in screen pixels (`DashDashed`, `DashDotted` are presets). **The pattern is constant on screen: it does not scale with zoom** (lengths are divided by the zoom before they reach `Path.Dash`, which works in path units). Dashes use butt caps and follow every path type, including rounded corners and self-loops.
+
+**Animation.** `Edge.Animated` flows the dash pattern from the source toward the target at `Editor.AnimationSpeed` screen px/second (default 40; an animated edge without a `Dash` uses `{6, 4}`). It is driven by the frame clock (`Painter.Now`) and requests repaint-only frames with `Painter.AnimationFrameRate(Editor.AnimationFPS)` (default 30) **only while an animated edge is actually drawn**: culled (off-screen) animated edges and graphs without animated edges ask for no frames, so an idle window uses no CPU. In tests, `ui.Tester.Advance` moves the clock and `FramePending` shows whether a frame is requested.
+
+## Automatic side selection and self-references
+
+A port with `Side: SideBoth` is declared once and can attach on either side. For each edge the library picks the side facing the node at the other end: the other node's center is to the right of this node's center → right side, to the left → left side. Dragging a node across the other one flips the side **with hysteresis**: the centers must differ by more than `Editor.SideHysteresis` (default 24 graph units) before the side changes, so the edge does not flicker back and forth near the boundary. The choice is per edge and per end, and Y stays on the port's row.
+
+An editable editor draws a dot on both sides of a `SideBoth` port (so a connection can start from either side). A `ReadOnly` editor draws only the sides that edges use. Hidden ports draw nothing.
+
+An edge whose two ports belong to the same node (for example `employees.manager_id → employees.id`) is drawn as a loop that leaves and re-enters on the same side; it is selectable and supports labels, markers and dashes like any other edge.
+
+## Node cards and styling
+
+The built-in card is a plain card: background, 1px border, small radius (`Editor.NodeRadius`, default 6), a soft shadow, and a minimal header (title and a bottom hairline; `Node.Color` becomes a small category dot). A selected node gets a crisp 1.5px solid outline in `Style.Selection`, with no glow or halo (the width is in screen pixels, so it stays the same at every zoom); a soft glow is opt-in with `NodeStyle.SelectedGlow`. Ports are small dots on the card edge.
+
+`NodeStyle` controls the card. Every zero value means "inherit": `Node.Style` overrides `Editor.NodeStyle`, which overrides `Style` and the built-in defaults.
+
+| Field | Meaning |
+|---|---|
+| `Background`, `Border`, `BorderWidth`, `Radius` | Card fill, outline color, outline width (default 1), corner radius |
+| `Shadow`, `NoShadow` | Shadow color (default `Style.NodeShadow`); `NoShadow` turns it off |
+| `Header` | `HeaderPlain` (default), `HeaderColored` (filled bar in `HeaderColor`, then `Node.Color`), `HeaderNone` |
+| `TitleColor` | Title text color |
+| `Selected`, `SelectedWidth`, `SelectedGlow` | Selection outline color, its width in screen px (default 1.5, constant across zoom) and an opt-in soft glow (default off) |
+| `Hover` | Outline color while the pointer is over the card (default: unchanged) |
+
+`mygoflow.DarkStyle()` (default) and `mygoflow.LightStyle()` (white cards on a light grey canvas, close to React Flow's default) return a complete `Style`; assign one to `Editor.Style`. Widgets inside nodes follow your `ui.Theme`, so pair `LightStyle` with `ui.LightTheme()`. The colored-bar header is still available as an opt-in: `editor.NodeStyle.Header = mygoflow.HeaderColored`.
+
+## Custom nodes
+
+`Node.Type` selects a renderer from `Editor.NodeTypes`, like React Flow's `nodeTypes`. The renderer draws the **inside** of the card with your own `ui` elements. The library keeps doing the rest: absolute positioning and zoom, selection and focus (so Delete and Undo work after clicking the card), the card background/border/shadow/selection outline from `NodeStyle` (make it transparent for a fully custom look), ports and edges. You only declare port anchors with `Port.Side` and `Port.Y`.
+
+```go
+editor.NodeTypes = map[string]mygoflow.NodeRenderer{
+    "table": func(c *ui.Context, n *mygoflow.Node, card *mygoflow.Card) {
+        ui.Column(c).FillWidth().Children(func() {
+            // The drag handle: pressing it moves the node (the whole selection when several are selected).
+            card.Drag(ui.Box(c).FillWidth().Height(36).PaddingX(12)).Children(func() {
+                ui.Text(c, n.Title).Bold()
+            })
+            ui.Row(c).FillWidth().Height(26).PaddingX(12).Children(func() { ui.Text(c, "id") })
+            ui.Row(c).FillWidth().Height(26).PaddingX(12).Children(func() { ui.Text(c, "team_id") })
+        })
+    },
+}
+// A node uses it with Type: "table"; ports are anchored with Port.Side and Port.Y (measured from the node top).
+```
+
+`Card` gives the renderer: `Selected()`, `Drag(el)` (makes `el` a drag handle and returns it; a custom card needs at least one), and helpers that reproduce parts of the built-in card so you can mix them with your own: `Header(c)`, `PortRows(c)`, `Content(c)` / `Body(c, fn)`. A node whose `Type` is empty or unknown uses the built-in card and `Editor.Content`. The snippet above is compile-checked by `ExampleNodeRenderer` in `example_test.go`; `examples/erd` (table cards) and `examples/basic` (the "ai" card) use the same mechanism.
 
 ## Known limitations
 
@@ -176,6 +254,8 @@ Clicking on a node's body focuses the node (so Delete works) without stealing fo
 - `ZoomSpeed` (default 0.01) has not been tuned against real wheel steps.
 - Edge labels are single-line, cannot be edited in place (use `SetEdgeLabel`), and overlapping labels are not separated. CJK/RTL text has not been tested.
 - Only one reconnect handle is shown at a time (single selected edge).
+- Orthogonal routing only considers the two end nodes: step and smooth-step paths can cross other nodes in between, and the S layout assumes left/right ports (there are no top/bottom ports).
+- The tip of a marker or arrow can only attach where the path is longer than the marker; very short edges draw none.
 - There is no port type system; use `CanConnect`.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.

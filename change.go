@@ -104,7 +104,9 @@ func (g *Graph) Apply(c Change) {
 		}
 	case ChangeEditEdge:
 		if e := g.Edge(c.Edge.ID); e != nil {
-			e.Label, e.Arrow = c.Edge.Label, c.Edge.Arrow
+			n := c.Edge
+			n.ID, n.From, n.To = e.ID, e.From, e.To // 只改外觀欄位，不動身分與端點
+			*e = n
 		}
 	case ChangeBatch:
 		for _, x := range c.Batch {

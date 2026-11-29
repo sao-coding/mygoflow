@@ -9,6 +9,16 @@ import (
 // ID 是節點與邊的穩定識別，不可重複。
 type ID string
 
+// PortSide 是埠所在的節點邊。
+type PortSide uint8
+
+const (
+	SideAuto  PortSide = iota // 預設：Inputs 在左、Outputs 在右
+	SideLeft                  // 左緣（邊從此埠向左伸出）
+	SideRight                 // 右緣（邊從此埠向右伸出）
+	SideBoth                  // 左右皆可：每條邊依「另一端節點的相對位置」自動選較近的一側（帶遲滯，拖曳時不閃爍）
+)
+
 // Port 是節點上的連接埠。Inputs 畫在左側、Outputs 畫在右側，沿節點高度等距排列。
 // Label 目前僅保留（尚未繪製）。
 type Port struct {
@@ -16,6 +26,13 @@ type Port struct {
 	Label string
 	// Color 是埠與其資料型別的顏色（零值 = Style.Port）。從此埠出發的邊預設沿用此顏色（Edge.Color 可覆寫）。
 	Color ui.Color
+	// Side 覆寫埠所在的邊（零值 = Inputs 左、Outputs 右）。邊的貝茲曲線會依埠的邊決定出入方向。
+	Side PortSide
+	// Y > 0：埠固定在「距節點頂端 Y（圖單位）」處，不再依等距/列式排版；用於把埠對齊到節點內容中的某一列
+	// （例如資料表的欄位）。Y 通常 = HeaderHeight + BodyPadding + 列索引*列高 + 列高/2，與內容的 layout 一致。
+	Y float32
+	// Hidden：不畫圓點、不可拖曳，但邊仍連到它的位置（唯讀圖表中只顯示有連線的埠時使用）。
+	Hidden bool
 }
 
 // PortRef 指向某節點的某個埠。
@@ -37,6 +54,10 @@ type Node struct {
 	Outputs []Port
 	Color   ui.Color // 標題列顏色，例如依節點類別區分（零值 = Style.Header）
 	Data    any      // 使用者自訂資料，函式庫不碰
+	// Type 選擇節點的繪製方式：對應 Editor.NodeTypes 中的自訂渲染器；空字串或查不到 = 內建卡片。
+	Type string
+	// Style 非 nil 時覆寫此節點的卡片樣式（只覆寫有設定的欄位，見 NodeStyle）。
+	Style *NodeStyle
 }
 
 // ArrowKind 是邊的箭頭：End = 在 To 端（輸入埠）指向節點，Start = 在 From 端（輸出埠）指向來源節點。
@@ -53,9 +74,15 @@ const (
 type Edge struct {
 	ID       ID
 	From, To PortRef
-	Label    string    // 非空：在曲線中點（t=0.5）畫標籤
-	Arrow    ArrowKind // 箭頭
+	Label    string    // 非空：在路徑中點畫標籤
+	Arrow    ArrowKind // 箭頭（相容用）；等同 StartMarker/EndMarker = MarkerArrow
 	Color    ui.Color  // 邊的顏色（零值 = 來源輸出埠的 Port.Color，再沒有就用 Style.Edge）
+
+	StartMarker, EndMarker MarkerKind // 兩端記號（箭頭、ER 的一/多…）；零值 = 沿用 Arrow
+	Path                   EdgeType   // 路徑型態；零值 = Editor.EdgeType
+	Radius                 float32    // EdgeSmoothStep 的圓角半徑（圖單位）；0 = Editor.CornerRadius
+	Dash                   [2]float32 // {線段, 間隙}，螢幕 px（不隨 zoom 縮放）；零值 = 實線（Animated 時預設 {6,4}）
+	Animated               bool       // 虛線沿著來源→目標流動
 }
 
 // Graph 是文件狀態。
@@ -155,4 +182,111 @@ func portIndex(ports []Port, id string) int {
 		}
 	}
 	return -1
+}
+
+// MarkerKind 是邊端點的記號。畫在曲線端點外、對齊該處路徑切線，大小為 Editor.ArrowSize（圖單位，隨 zoom 縮放）。
+type MarkerKind uint8
+
+const (
+	MarkerNone       MarkerKind = iota
+	MarkerArrow                 // 實心箭頭
+	MarkerOne                   // 恰好一個：兩條短橫槓（ER：||）
+	MarkerMany                  // 多個：雞爪（ER：>）
+	MarkerZeroOrOne             // 零或一個：一條橫槓 + 空心圓（ER：o|）
+	MarkerZeroOrMany            // 零或多個：雞爪 + 空心圓（ER：o<）
+)
+
+// markers 回傳兩端實際使用的記號：StartMarker/EndMarker 有設定就用它，否則由 Arrow 推得。
+func (ed *Edge) markers() (start, end MarkerKind) {
+	start, end = ed.StartMarker, ed.EndMarker
+	if start == MarkerNone && (ed.Arrow == ArrowStart || ed.Arrow == ArrowBoth) {
+		start = MarkerArrow
+	}
+	if end == MarkerNone && (ed.Arrow == ArrowEnd || ed.Arrow == ArrowBoth) {
+		end = MarkerArrow
+	}
+	return
+}
+
+// EdgeType 是邊的路徑型態（同 React Flow 的 edge types）。
+type EdgeType uint8
+
+const (
+	EdgeDefault    EdgeType = iota // 沿用 Editor.EdgeType
+	EdgeBezier                     // 三次貝茲曲線
+	EdgeStraight                   // 直線
+	EdgeStep                       // 正交折線：垂直於埠所在的邊離開/進入
+	EdgeSmoothStep                 // 正交折線 + 圓角（半徑 Edge.Radius / Editor.CornerRadius）
+)
+
+// 常用的虛線樣式（螢幕 px：{線段, 間隙}）。
+var (
+	DashDashed = [2]float32{6, 4}
+	DashDotted = [2]float32{1.5, 4}
+)
+
+// HeaderMode 是內建卡片的標題列樣式。
+type HeaderMode uint8
+
+const (
+	HeaderInherit HeaderMode = iota // 沿用上一層（節點 → Editor.NodeStyle）
+	HeaderPlain                     // 只有標題文字與底部細線（預設；Node.Color 以小圓點呈現）
+	HeaderColored                   // 實心色塊標題列（顏色 = NodeStyle.HeaderColor → Node.Color → Style.Header）
+	HeaderNone                      // 沒有標題列（內容從節點頂端開始）
+)
+
+// NodeStyle 是內建卡片的樣式。所有欄位的零值都表示「沿用」：Node.Style 沒設的欄位沿用 Editor.NodeStyle，
+// Editor.NodeStyle 沒設的欄位沿用 Style 與內建預設。
+type NodeStyle struct {
+	Background    ui.Color // 底色（預設 Style.NodeBackground）
+	Border        ui.Color // 外框顏色（預設 Style.NodeBorder）
+	BorderWidth   float32  // 外框寬度（預設 1）
+	Radius        float32  // 圓角（預設 Editor.NodeRadius）
+	Shadow        ui.Color // 陰影顏色（預設 Style.NodeShadow）
+	NoShadow      bool     // true = 不畫陰影
+	Header        HeaderMode
+	HeaderColor   ui.Color // HeaderColored 的色塊色
+	TitleColor    ui.Color // 標題文字色（預設 Style.HeaderText）
+	Selected      ui.Color // 選取外框顏色（預設 Style.Selection）
+	SelectedWidth float32  // 選取外框寬度，螢幕 px（預設 1.5；不隨 zoom 縮放）
+	SelectedGlow  bool     // true = 另外畫柔光外圈（預設關；預設的選取只有一圈清楚的實線外框）
+	Hover         ui.Color // 滑鼠移上時的外框顏色（預設不變）
+}
+
+// merge 以 o 覆寫 s 中有設定的欄位。
+func (s NodeStyle) merge(o *NodeStyle) NodeStyle {
+	if o == nil {
+		return s
+	}
+	set := func(dst *ui.Color, v ui.Color) {
+		if v != (ui.Color{}) {
+			*dst = v
+		}
+	}
+	set(&s.Background, o.Background)
+	set(&s.Border, o.Border)
+	set(&s.Shadow, o.Shadow)
+	set(&s.HeaderColor, o.HeaderColor)
+	set(&s.TitleColor, o.TitleColor)
+	set(&s.Selected, o.Selected)
+	set(&s.Hover, o.Hover)
+	if o.BorderWidth != 0 {
+		s.BorderWidth = o.BorderWidth
+	}
+	if o.Radius != 0 {
+		s.Radius = o.Radius
+	}
+	if o.SelectedWidth != 0 {
+		s.SelectedWidth = o.SelectedWidth
+	}
+	if o.SelectedGlow {
+		s.SelectedGlow = true
+	}
+	if o.NoShadow {
+		s.NoShadow = true
+	}
+	if o.Header != HeaderInherit {
+		s.Header = o.Header
+	}
+	return s
 }

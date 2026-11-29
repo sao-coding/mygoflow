@@ -25,3 +25,36 @@ func ExampleEditor() {
 	// 在視窗的 view 函式裡每幀呼叫：ui.View(func(c *ui.Context) { editor.View(c) })
 	_ = ui.View(func(c *ui.Context) { editor.View(c) })
 }
+
+// ExampleNodeRenderer compiles the "Custom nodes" snippet of docs/API.md: a node type whose whole card interior is drawn
+// with your own ui elements. The library still handles dragging (through Card.Drag), selection, ports and edges.
+func ExampleNodeRenderer() {
+	graph := &mygoflow.Graph{}
+	graph.AddNode(&mygoflow.Node{
+		ID: "t", Type: "table", Title: "users", X: 40, Y: 40, W: 220,
+		// Anchor ports to rows of your own layout: SideBoth picks the nearer side per edge, Y is measured from the node top.
+		Outputs: []mygoflow.Port{{ID: "team_id", Side: mygoflow.SideBoth, Y: 36 + 26*1 + 13, Hidden: true}},
+	})
+	editor := mygoflow.NewEditor(graph, &mygoflow.Viewport{})
+
+	// Optional: change the card the library draws around your content (or make it fully transparent).
+	editor.NodeStyle = mygoflow.NodeStyle{Radius: 8, Header: mygoflow.HeaderNone}
+	editor.NodeStyle.Border = ui.RGB(70, 76, 94)
+
+	editor.NodeTypes = map[string]mygoflow.NodeRenderer{
+		"table": func(c *ui.Context, n *mygoflow.Node, card *mygoflow.Card) {
+			ui.Column(c).FillWidth().Children(func() {
+				// The drag handle: pressing it moves the node (the whole selection when several nodes are selected).
+				card.Drag(ui.Box(c).FillWidth().Height(36).PaddingX(12)).Children(func() {
+					ui.Text(c, n.Title).Bold()
+				})
+				ui.Row(c).FillWidth().Height(26).PaddingX(12).Children(func() { ui.Text(c, "id") })
+				ui.Row(c).FillWidth().Height(26).PaddingX(12).Children(func() { ui.Text(c, "team_id") })
+				if card.Selected() {
+					ui.Text(c, "selected")
+				}
+			})
+		},
+	}
+	_ = ui.View(func(c *ui.Context) { editor.View(c) })
+}

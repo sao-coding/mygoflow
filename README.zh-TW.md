@@ -46,24 +46,41 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 
 - 平移（拖曳、捲動）、縮放（pinch、Ctrl+滾輪；以游標為錨點、有上下限）、`FitView`
 - 節點內可放真實 widget（Button、TextInput…）；節點尺寸可自動貼合內容或固定
-- 貝茲曲線邊、拖曳連線（含反向）、連線驗證、邊改接、邊選取
-- 邊標籤、箭頭、埠標籤
+- 邊路徑型態（貝茲、直線、折線、圓角折線）、拖曳連線（含反向）、連線驗證、邊改接、邊選取、自我參照
+- 虛線與動畫邊、邊標籤、箭頭與 ER 基數記號（一／多／零或一／零或多）、埠標籤
+- 埠可釘在內容的某一列，並自動選左／右側
+- 乾淨的預設節點卡片（深色／淺色）、`NodeStyle` 樣式（編輯器與逐節點）、自訂節點類型（`Editor.NodeTypes`，整張卡片自己畫）
 - 多選（Shift/Ctrl 點擊、框選）、群組拖曳、Delete 刪除
 - 可逆的 `Change` 變更串流（`OnChange`）與選用的 `History`（undo/redo）
 - 對齊格線、minimap、背景格線、視口裁剪（可處理數千節點）
 
 完整 API：[docs/API.md](docs/API.md)。
 
-## 執行範例
+## 範例
+
+兩個範例都與函式庫在同一個 Go module，所以可直接在各自的目錄內使用 `go tool mygo`。
+
+### 含 inspector 側欄的 AI 工作流程編輯器 — [`examples/basic`](examples/basic)
+
+![AI 工作流程編輯器](docs/screenshot.png)
 
 ```sh
 cd examples/basic
 go tool mygo dev
 ```
 
-範例與函式庫在同一個 Go module，所以可直接在 `examples/basic` 內使用 `go tool mygo`。
+Prompt → 知識庫 → 語言模型 → 安全過濾 → 輸出。節點保持緊湊、只放最常用的控制項（Select、Slider、Switch、TextInput）；完整設定在右側固定寬度的 **inspector 側欄**（標題、類別、所有欄位，編輯即時作用在同一份狀態）。多選顯示摘要、無選取顯示整張圖摘要、選取邊則顯示來源/目標、型別、標籤與箭頭。輸出節點的預覽即時反映上游設定。埠與邊依資料型別著色（且只能連相同型別），節點標題列依類別著色；工具列有 Undo/Redo、縮放百分比、Fit、Snap。
 
-範例是「AI 工作流程」編輯器（Prompt → 知識庫 → 語言模型 → 安全過濾 → 輸出）：節點內是真實的 Select、Slider、Switch、TextInput，輸出節點的預覽會即時反映上游設定。埠與邊依資料型別著色（且只能連相同型別），節點標題列依類別著色；工具列有 Undo/Redo、縮放百分比、Fit、Snap。
+### 資料庫 ER 圖 — [`examples/erd`](examples/erd)
+
+![ER 圖](docs/erd.png)
+
+```sh
+cd examples/erd
+go tool mygo dev
+```
+
+6 張資料表，每張一個節點、每個欄位一列（PK/FK 徽章、型別、可為 NULL 標記）。外鍵是從 FK 那一列連到被參照 PK 那一列的邊，標籤 `1:N`，箭頭指向被參照的表。埠固定在各列（`Port.Y`），並依兩表相對位置自動選左或右側（`Port.Side`），所以拖動資料表時邊會換邊、仍精準落在正確的列。圖為唯讀（`Editor.ReadOnly`）。
 
 ## 開發
 
