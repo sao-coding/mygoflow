@@ -1,0 +1,520 @@
+package mygoflow
+
+import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// ---- 變更提交 / undo / redo ----
+
+func (e *Editor) notify(c Change, record bool) {
+	if record && e.History != nil && !e.applying {
+		e.History.Push(c)
+	}
+	if e.OnChange != nil {
+		e.OnChange(c)
+	}
+}
+
+// ApplyChange 把一筆 Change 套用到 Graph，修剪失效的選取並呼叫 OnChange（不進 History）。
+// 用於 redo/undo、或把外部來源（協作、腳本）的變更套進來。互動用的 On* 回呼不會觸發。
+func (e *Editor) ApplyChange(c Change) {
+	e.Graph.Apply(c)
+	e.pruneSelection()
+	e.notify(c, false)
+}
+
+func (e *Editor) pruneSelection() {
+	var s Selection
+	for _, id := range e.sel.Nodes {
+		if e.Graph.Node(id) != nil {
+			s.Nodes = append(s.Nodes, id)
+		}
+	}
+	for _, id := range e.sel.Edges {
+		if e.Graph.Edge(id) != nil {
+			s.Edges = append(s.Edges, id)
+		}
+	}
+	e.setSel(s)
+}
+
+// Undo 復原 History 的最後一筆。沒有 History 或沒有可復原的回傳 false。
+func (e *Editor) Undo() bool {
+	h := e.History
+	if h == nil || !h.CanUndo() {
+		return false
+	}
+	c := h.undo[len(h.undo)-1]
+	h.undo = h.undo[:len(h.undo)-1]
+	e.ApplyChange(c.Inverse())
+	h.redo = append(h.redo, c)
+	return true
+}
+
+// Redo 重做。
+func (e *Editor) Redo() bool {
+	h := e.History
+	if h == nil || !h.CanRedo() {
+		return false
+	}
+	c := h.redo[len(h.redo)-1]
+	h.redo = h.redo[:len(h.redo)-1]
+	e.ApplyChange(c)
+	h.undo = append(h.undo, c)
+	return true
+}
+
+// DeleteSelection 刪除目前選取的邊與節點（節點連帶其邊），一次提交為一筆 Change。
+func (e *Editor) DeleteSelection() bool {
+	if e.sel.Empty() {
+		return false
+	}
+	g := e.Graph
+	var batch []Change
+	rmEdge := func(ed *Edge) {
+		idx := -1
+		for i, x := range g.Edges {
+			if x == ed {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		c := Change{Kind: ChangeRemoveEdge, Edge: *ed, Index: idx}
+		g.Apply(c)
+		batch = append(batch, c)
+		if e.OnEdgeRemoved != nil {
+			e.OnEdgeRemoved(ed)
+		}
+	}
+	for _, id := range e.sel.Edges {
+		if ed := g.Edge(id); ed != nil {
+			rmEdge(ed)
+		}
+	}
+	for _, id := range e.sel.Nodes {
+		n := g.Node(id)
+		if n == nil {
+			continue
+		}
+		for _, ed := range append([]*Edge(nil), g.Edges...) {
+			if ed.From.Node == n.ID || ed.To.Node == n.ID {
+				rmEdge(ed)
+			}
+		}
+		idx := 0
+		for i, x := range g.Nodes {
+			if x == n {
+				idx = i
+			}
+		}
+		c := Change{Kind: ChangeRemoveNode, Node: n, Index: idx}
+		g.Apply(c)
+		batch = append(batch, c)
+		delete(e.pos, n.ID)
+		delete(e.meas, n.ID)
+		if e.OnNodeRemoved != nil {
+			e.OnNodeRemoved(n)
+		}
+	}
+	e.setSel(Selection{})
+	switch len(batch) {
+	case 0:
+		return false
+	case 1:
+		e.notify(batch[0], true)
+	default:
+		e.notify(Change{Kind: ChangeBatch, Batch: batch}, true)
+	}
+	return true
+}
+
+// ---- 鍵盤 ----
+
+// handleKey 處理畫布或節點取得焦點時的快捷鍵：Delete/Backspace、Undo/Redo。
+func (e *Editor) handleKey(ev ui.InputEvent) bool {
+	cmd := ev.Mods&ui.Cmd != 0
+	switch {
+	case !cmd && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace):
+		return e.DeleteSelection()
+	case cmd && ev.Key == ui.KeyZ && ev.Mods&ui.Shift == 0:
+		return e.Undo()
+	case cmd && (ev.Key == ui.KeyY || ev.Key == ui.KeyZ && ev.Mods&ui.Shift != 0):
+		return e.Redo()
+	}
+	return false
+}
+
+// ---- 節點拖曳（含群組） ----
+
+func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
+	o := e.pos[n.ID]
+	gx, gy := o[0]+ev.X, o[1]+ev.Y
+	d := &e.drag
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 {
+			return false
+		}
+		if !e.sel.HasNode(n.ID) { // 例如 Shift 點擊把它取消選取：不拖曳
+			return true
+		}
+		d.on, d.moved, d.primary = true, false, n.ID
+		d.origin = map[ID][2]float32{}
+		for _, id := range e.sel.Nodes {
+			if m := e.Graph.Node(id); m != nil {
+				d.origin[id] = [2]float32{m.X, m.Y}
+			}
+		}
+		d.grabX, d.grabY = gx-n.X, gy-n.Y
+		d.collapse = ""
+		if len(e.sel.Nodes) > 1 && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
+			d.collapse = n.ID
+		}
+		return true
+	case ui.InputPointerMove:
+		if !d.on || d.primary != n.ID {
+			return true
+		}
+		nx, ny := gx-d.grabX, gy-d.grabY
+		if s := e.SnapGrid; s > 0 {
+			nx, ny = float32(math.Round(float64(nx/s)))*s, float32(math.Round(float64(ny/s)))*s
+		}
+		org := d.origin[n.ID]
+		dx, dy := nx-org[0], ny-org[1]
+		if dx == 0 && dy == 0 && !d.moved {
+			return true
+		}
+		d.moved = true
+		for id, o := range d.origin {
+			if m := e.Graph.Node(id); m != nil {
+				m.X, m.Y = o[0]+dx, o[1]+dy
+				if e.OnNodeMoved != nil {
+					e.OnNodeMoved(m)
+				}
+			}
+		}
+		return true
+	case ui.InputPointerUp:
+		if !d.on || d.primary != n.ID {
+			return true
+		}
+		d.on = false
+		var moves []Move
+		for id, o := range d.origin {
+			m := e.Graph.Node(id)
+			if m == nil {
+				continue
+			}
+			if ev.Canceled { // 系統取消：還原
+				m.X, m.Y = o[0], o[1]
+				continue
+			}
+			if m.X != o[0] || m.Y != o[1] {
+				moves = append(moves, Move{id, o, [2]float32{m.X, m.Y}})
+			}
+		}
+		if len(moves) > 0 {
+			e.notify(Change{Kind: ChangeMove, Moves: moves}, true)
+		} else if d.collapse == n.ID && !ev.Canceled {
+			e.SelectNode(n.ID) // 沒拖曳的一般點擊：多選收斂成這一個
+		}
+		return true
+	}
+	return e.forward(ev, gx, gy)
+}
+
+// ---- 連線 / 改接 ----
+
+func (e *Editor) beginConnect(ref PortRef, out bool, gx, gy float32) {
+	c := &e.conn
+	c.on, c.re, c.x, c.y = true, nil, gx, gy
+	// 單選的邊，其端點埠 = 改接把手：從該埠拖曳是「改接這條邊」，其餘是新連線。
+	if ed := e.singleEdge(); ed != nil {
+		if out && ed.From == ref {
+			c.fixed, c.fixedOut, c.re = ed.To, false, ed
+			return
+		}
+		if !out && ed.To == ref {
+			c.fixed, c.fixedOut, c.re = ed.From, true, ed
+			return
+		}
+	}
+	c.fixed, c.fixedOut = ref, out
+}
+
+func (e *Editor) canConnect(from, to PortRef, ignore *Edge) bool {
+	if from.Node == to.Node {
+		return false
+	}
+	for _, ed := range e.Graph.Edges {
+		if ed != ignore && ed.From == from && ed.To == to {
+			return false
+		}
+	}
+	return e.CanConnect == nil || e.CanConnect(from, to)
+}
+
+// portAt 找圖座標 (gx,gy) 附近（PortSnap/Zoom 內）最近的輸出（out=true）或輸入埠。
+func (e *Editor) portAt(gx, gy float32, out bool) (PortRef, bool) {
+	tol := float64(e.PortSnap / e.Viewport.Zoom)
+	best, bd := PortRef{}, tol
+	found := false
+	for _, n := range e.Graph.Nodes {
+		ports := n.Inputs
+		if out {
+			ports = n.Outputs
+		}
+		for i, p := range ports {
+			x, y := e.portPos(n, out, i)
+			if d := math.Hypot(float64(gx-x), float64(gy-y)); d <= bd {
+				best, bd, found = PortRef{n.ID, p.ID}, d, true
+			}
+		}
+	}
+	return best, found
+}
+
+func (e *Editor) finishConnect() {
+	c := &e.conn
+	tgt, ok := e.portAt(c.x, c.y, !c.fixedOut) // 固定端是輸出 → 找輸入埠（out=false）
+	var from, to PortRef
+	if c.fixedOut {
+		from, to = c.fixed, tgt
+	} else {
+		from, to = tgt, c.fixed
+	}
+	g := e.Graph
+	if ok && e.canConnect(from, to, c.re) {
+		if c.re == nil {
+			ed := Edge{ID: g.NextEdgeID(), From: from, To: to}
+			if e.InitEdge != nil {
+				e.InitEdge(&ed)
+			}
+			ch := Change{Kind: ChangeAddEdge, Edge: ed, Index: len(g.Edges)}
+			g.Apply(ch)
+			if e.OnConnect != nil {
+				e.OnConnect(g.Edge(ed.ID))
+			}
+			e.notify(ch, true)
+			return
+		}
+		if from == c.re.From && to == c.re.To {
+			return // 放回原處
+		}
+		old := *c.re
+		nw := old
+		nw.From, nw.To = from, to
+		ch := Change{Kind: ChangeReconnect, Edge: nw, Old: old}
+		g.Apply(ch)
+		if e.OnEdgeReconnected != nil {
+			e.OnEdgeReconnected(g.Edge(old.ID), old)
+		}
+		e.notify(ch, true)
+		return
+	}
+	if c.re == nil {
+		return
+	}
+	// 改接的邊被放在沒有可用埠的地方：由回呼決定是否刪除（預設刪除）。
+	if e.OnEdgeDropped != nil && !e.OnEdgeDropped(c.re) {
+		return
+	}
+	idx := 0
+	for i, x := range g.Edges {
+		if x == c.re {
+			idx = i
+		}
+	}
+	ed := c.re
+	ch := Change{Kind: ChangeRemoveEdge, Edge: *ed, Index: idx}
+	g.Apply(ch)
+	if e.OnEdgeRemoved != nil {
+		e.OnEdgeRemoved(ed)
+	}
+	e.pruneSelection()
+	e.notify(ch, true)
+}
+
+// ---- 畫布輸入 ----
+
+func (e *Editor) overNode(gx, gy float32) bool {
+	m := e.PortRadius
+	for _, n := range e.Graph.Nodes {
+		w, h := e.NodeSize(n)
+		if gx >= n.X-m && gx <= n.X+w+m && gy >= n.Y && gy <= n.Y+h {
+			return true
+		}
+	}
+	return false
+}
+
+// hitEdge 回傳圖座標 (gx,gy) 命中的邊（取最近者）。容忍度 = HitTolerance 螢幕 px，
+// 即 HitTolerance/Zoom 圖單位，所以不論縮放，手感都是螢幕上固定的像素寬。
+func (e *Editor) hitEdge(gx, gy float32) *Edge {
+	tol := e.HitTolerance / e.Viewport.Zoom
+	var best *Edge
+	bestD := tol
+	for _, ed := range e.Graph.Edges {
+		ax, ay, bx, by, ok := e.edgeEnds(ed)
+		if !ok {
+			continue
+		}
+		k := newCurve(ax, ay, bx, by)
+		x0, y0, x1, y1 := k.bounds()
+		if gx < x0-tol || gx > x1+tol || gy < y0-tol || gy > y1+tol {
+			continue
+		}
+		if d := k.dist(gx, gy); d <= bestD {
+			best, bestD = ed, d
+		}
+	}
+	return best
+}
+
+// boxSelect 以螢幕（畫布局部）矩形選取：與矩形相交的節點，加上兩端節點都被選到的邊。
+func (e *Editor) boxSelect() {
+	b := &e.box
+	sx0, sx1 := min(b.x0, b.x1), max(b.x0, b.x1)
+	sy0, sy1 := min(b.y0, b.y1), max(b.y0, b.y1)
+	gx0, gy0 := e.ScreenToGraph(sx0, sy0)
+	gx1, gy1 := e.ScreenToGraph(sx1, sy1)
+	s := Selection{}
+	if b.additive {
+		s = Selection{append([]ID(nil), b.base.Nodes...), append([]ID(nil), b.base.Edges...)}
+	}
+	for _, n := range e.Graph.Nodes {
+		w, h := e.NodeSize(n)
+		if n.X+w >= gx0 && n.X <= gx1 && n.Y+h >= gy0 && n.Y <= gy1 && !has(s.Nodes, n.ID) {
+			s.Nodes = append(s.Nodes, n.ID)
+		}
+	}
+	for _, ed := range e.Graph.Edges {
+		if has(s.Nodes, ed.From.Node) && has(s.Nodes, ed.To.Node) && !has(s.Edges, ed.ID) {
+			s.Edges = append(s.Edges, ed.ID)
+		}
+	}
+	e.setSel(s)
+}
+
+// handleCanvas 處理畫布（外層元素）收到的輸入，ev.X/Y 為畫布局部座標。
+//
+// 重要：祖先的 HandleInput 回傳 true 會搶走子孫 widget 的 press
+// （ui/handler.go handler(chain) 取 hit chain 中第一個有 input 的元素），
+// 所以按在節點上時回傳 false，讓 Button/TextInput 自己處理。
+func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
+	v := e.Viewport
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 {
+			return false
+		}
+		gx, gy := e.ScreenToGraph(ev.X, ev.Y)
+		if e.overNode(gx, gy) {
+			return false
+		}
+		multi := ev.Mods&(ui.Shift|ui.Ctrl) != 0
+		ed := e.labelAt(ev.X, ev.Y) // 標籤 pill（螢幕空間）優先於曲線命中
+		if ed == nil {
+			ed = e.hitEdge(gx, gy)
+		}
+		if ed != nil {
+			if multi {
+				e.ToggleEdge(ed.ID)
+			} else if !e.sel.HasEdge(ed.ID) || len(e.sel.Edges)+len(e.sel.Nodes) > 1 {
+				e.SelectEdge(ed.ID)
+			}
+			return true
+		}
+		if ev.Mods&ui.Shift != 0 { // Shift+拖曳空白處：框選（Shift+Ctrl = 加選）
+			e.box.on, e.box.x0, e.box.y0, e.box.x1, e.box.y1 = true, ev.X, ev.Y, ev.X, ev.Y
+			e.box.additive = ev.Mods&ui.Ctrl != 0
+			e.box.base = e.Selection()
+			if !e.box.additive {
+				e.ClearSelection()
+			}
+			return true
+		}
+		if ev.Mods&ui.Ctrl == 0 {
+			e.ClearSelection()
+		}
+		e.panning, e.psx, e.psy, e.ppx, e.ppy = true, ev.X, ev.Y, v.PanX, v.PanY
+		return true
+	case ui.InputPointerMove:
+		if e.box.on {
+			e.box.x1, e.box.y1 = ev.X, ev.Y
+			e.boxSelect()
+			return true
+		}
+		if !e.panning {
+			return false
+		}
+		v.PanX, v.PanY = e.ppx+ev.X-e.psx, e.ppy+ev.Y-e.psy
+		e.viewChanged()
+		return true
+	case ui.InputPointerUp:
+		if e.box.on {
+			e.box.x1, e.box.y1 = ev.X, ev.Y
+			e.boxSelect()
+			e.box.on = false
+		}
+		e.panning = false
+		return true
+	case ui.InputScroll:
+		if ev.Mods&ui.Ctrl != 0 { // Windows 滑鼠滾輪 Ctrl+wheel
+			e.zoomAt(ev.X, ev.Y, float32(math.Exp(float64(-ev.DY*e.ZoomSpeed))))
+		} else {
+			v.PanX -= ev.DX
+			v.PanY -= ev.DY
+			e.viewChanged()
+		}
+		return true
+	case ui.InputZoom:
+		e.zoomAt(ev.X, ev.Y, ev.Scale)
+		return true
+	case ui.InputKeyDown:
+		return e.handleKey(ev)
+	}
+	return false
+}
+
+// labelAt 回傳畫布局部座標 (x,y) 落在其標籤 pill 內的邊（上一次繪製的）。
+func (e *Editor) labelAt(x, y float32) *Edge {
+	for id, rc := range e.labelRects {
+		if x >= rc.X && x <= rc.X+rc.W && y >= rc.Y && y <= rc.Y+rc.H {
+			return e.Graph.Edge(id)
+		}
+	}
+	return nil
+}
+
+// SetEdgeLabel / SetEdgeArrow 以可逆的 ChangeEditEdge 修改邊（進 History、觸發 OnChange）。
+// 與其他程式化修改不同，它們走 Editor 是為了讓 undo/redo 與 OnChange 涵蓋標籤編輯；
+// 直接改 Edge 欄位當然也可以，但不會被記錄。
+func (e *Editor) SetEdgeLabel(id ID, label string) bool {
+	return e.editEdge(id, func(x *Edge) { x.Label = label })
+}
+
+func (e *Editor) SetEdgeArrow(id ID, k ArrowKind) bool {
+	return e.editEdge(id, func(x *Edge) { x.Arrow = k })
+}
+
+func (e *Editor) editEdge(id ID, f func(*Edge)) bool {
+	ed := e.Graph.Edge(id)
+	if ed == nil {
+		return false
+	}
+	old := *ed
+	nw := old
+	f(&nw)
+	if nw == old {
+		return false
+	}
+	ch := Change{Kind: ChangeEditEdge, Edge: nw, Old: old}
+	e.Graph.Apply(ch)
+	e.notify(ch, true)
+	return true
+}

@@ -1,0 +1,8 @@
+# build outputs
+*.exe
+build/
+.mygo/
+*.syso
+
+# mygo init 產生的 agent skills
+.agents/
