@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/sao-coding/mygoflow/compare/v0.2.0...v0.2.1) (2026-12-11)
+
+
+### Features
+
+* add graph query helpers, selection elevation, interaction callbacks, and auto-pan ([#10](https://github.com/sao-coding/mygoflow/issues/10)) ([7a8d7e5](https://github.com/sao-coding/mygoflow/commit/7a8d7e598569dad632357b5704076e8895eb073b))
+
 ## [0.2.0](https://github.com/sao-coding/mygoflow/compare/v0.1.0...v0.2.0) (2026-11-29)
 
 
