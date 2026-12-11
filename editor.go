@@ -66,6 +66,16 @@ type Editor struct {
 	MinimapSize  [2]float32 // 預設 {180, 120}
 	MinimapCache bool       // 以 ui.NewCanvas 快取 minimap 的節點層，預設 true
 
+	// 選取時自動將節點/邊浮到最上層繪製。
+	ElevateNodesOnSelect bool
+	ElevateEdgesOnSelect bool
+
+	// 拖曳節點或連線靠近畫布邊緣時自動平移視口。
+	AutoPanOnNodeDrag bool
+	AutoPanOnConnect  bool
+	AutoPanMargin     float32 // 觸發自動平移的邊緣距離（螢幕 px），預設 30
+	AutoPanSpeed      float32 // 每次移動的最大平移量（螢幕 px），預設 12
+
 	// History 非 nil 時，Editor 自動記錄使用者操作並處理 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z。
 	// 邊標籤：固定「螢幕」字級 EdgeLabelSize（不隨 zoom 縮放，任何縮放下都可讀；pill 與點擊範圍亦為螢幕大小），
 	// zoom 低於 EdgeLabelMinZoom 時隱藏以免擁擠。箭頭 ArrowSize 為圖單位，隨 zoom 縮放（與節點、邊同比例）。
@@ -82,8 +92,19 @@ type Editor struct {
 	CanConnect func(from, to PortRef) bool
 
 	// 互動回呼（皆可為 nil）。Editor 已先就地修改 Graph/Viewport，再呼叫它們。
-	OnNodeMoved       func(n *Node)               // 拖曳中每個被移動的節點每次移動都會呼叫
-	OnConnect         func(e *Edge)               // 已加入 Graph.Edges
+	OnNodeMoved       func(n *Node)                                                // 拖曳中每個被移動的節點每次移動都會呼叫
+	OnNodeDragStart   func(nodes []*Node)                                          // 開始拖曳節點（首次實際移動時）
+	OnNodeDragStop    func(nodes []*Node)                                          // 結束拖曳節點（有實際移動且未取消時）
+	OnNodeClick       func(n *Node)                                                // 左鍵點擊節點
+	OnNodeDoubleClick func(n *Node)                                                // 左鍵雙擊節點
+	OnNodeContextMenu func(n *Node, gx, gy float32)                                // 右鍵點擊節點（圖座標）
+	OnEdgeClick       func(e *Edge)                                                // 左鍵點擊邊或邊標籤
+	OnEdgeDoubleClick func(e *Edge)                                                // 左鍵雙擊邊或邊標籤
+	OnEdgeContextMenu func(e *Edge, gx, gy float32)                                // 右鍵點擊邊或邊標籤（圖座標）
+	OnPaneContextMenu func(gx, gy float32)                                         // 右鍵點擊畫布空白處（圖座標）
+	OnConnectStart    func(from PortRef, isOutput bool)                            // 開始從埠拖曳新連線
+	OnConnectEnd      func(from PortRef, isOutput bool, gx, gy float32, ok bool)   // 結束新連線拖曳（ok=false 表示放開在空白或無效目標，可用於拉線新增節點）
+	OnConnect         func(e *Edge)                                                // 已加入 Graph.Edges
 	OnEdgeRemoved     func(e *Edge)               // 已自 Graph.Edges 移除
 	OnEdgeReconnected func(e *Edge, old Edge)     // 邊的端點已改接；old 為改接前的值
 	OnEdgeDropped     func(e *Edge) (remove bool) // 拖曳邊的端點後放在空白處；回傳 true（或不設）= 刪除該邊，false = 還原
@@ -155,6 +176,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.HeaderHeight, e.PortRadius, e.HitTolerance, e.PortSnap = 28, 5, 6, 16
 	e.DefaultWidth, e.DefaultHeight, e.MinNodeWidth = 200, 120, 160
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
+	e.AutoPanMargin, e.AutoPanSpeed = 30, 12
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
 	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
 	e.EdgeType, e.CornerRadius, e.SideHysteresis = EdgeBezier, 8, 24
@@ -285,6 +307,25 @@ func (e *Editor) FitView(pad float32) {
 	e.viewChanged()
 }
 
+// NodesBounds 回傳指定節點（ids 為 nil 時為全部節點）在圖座標中的外框 (x, y, w, h)。
+// 沒有符合的節點時 ok = false。
+func (e *Editor) NodesBounds(ids []ID) (x, y, w, h float32, ok bool) {
+	x0, y0 := float32(math.MaxFloat32), float32(math.MaxFloat32)
+	x1, y1 := -x0, -y0
+	for _, n := range e.Graph.Nodes {
+		if ids != nil && !has(ids, n.ID) {
+			continue
+		}
+		nw, nh := e.NodeSize(n)
+		x0, y0, x1, y1 = min(x0, n.X), min(y0, n.Y), max(x1, n.X+nw), max(y1, n.Y+nh)
+		ok = true
+	}
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return x0, y0, x1 - x0, y1 - y0, true
+}
+
 // graphBounds 是所有節點的外框（圖座標）。
 func (e *Editor) graphBounds() (x0, y0, x1, y1 float32) {
 	x0, y0 = float32(math.MaxFloat32), float32(math.MaxFloat32)
@@ -339,13 +380,29 @@ func (e *Editor) View(c *ui.Context) {
 		world.Children(func() {
 			e.built = 0
 			e.markUsed() // 先算出每條邊用的埠側（SideBoth 埠據此決定畫哪一側的圓點）
-			for _, n := range e.Graph.Nodes {
+			buildNode := func(n *Node) {
 				w, h := e.NodeSize(n)
 				if !e.DisableCull && !e.visible(n.X, n.Y, n.X+w, n.Y+h, 50) {
-					continue
+					return
 				}
 				e.built++
 				e.nodeView(c, n)
+			}
+			if e.ElevateNodesOnSelect {
+				for _, n := range e.Graph.Nodes {
+					if !e.sel.HasNode(n.ID) {
+						buildNode(n)
+					}
+				}
+				for _, n := range e.Graph.Nodes {
+					if e.sel.HasNode(n.ID) {
+						buildNode(n)
+					}
+				}
+			} else {
+				for _, n := range e.Graph.Nodes {
+					buildNode(n)
+				}
 			}
 		})
 		if e.Minimap && e.size[0] > 0 {

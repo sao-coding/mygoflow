@@ -69,7 +69,7 @@ type Selection struct {
 }
 ```
 
-`Graph` methods: `Node(id)`, `Edge(id)`, `AddNode(*Node)`, `AddEdge(*Edge)`, `NextEdgeID()`, `Apply(Change)`.
+`Graph` methods: `Node(id)`, `Edge(id)`, `AddNode(*Node)`, `AddEdge(*Edge)`, `NextEdgeID()`, `Apply(Change)`, `Incomers(id)`, `Outgoers(id)`, `ConnectedEdges(ids)`.
 
 ## Editor
 
@@ -90,6 +90,8 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `SnapGrid` | Snap node positions to this many graph units; 0 = off. |
 | `PortSnap`, `HitTolerance` | Connection snap radius and edge hit tolerance, in screen px. |
 | `DisableCull`, `DisableGrid` | Turn off viewport culling / background grid. |
+| `ElevateNodesOnSelect`, `ElevateEdgesOnSelect` | Render selected nodes / edges on top of unselected ones. |
+| `AutoPanOnNodeDrag`, `AutoPanOnConnect` | Auto-pan the viewport when dragging a node or connection near canvas edges (`AutoPanMargin` default 30px, `AutoPanSpeed` default 12px). |
 
 ### Layout and appearance
 
@@ -118,6 +120,11 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | Callback | Fires |
 |---|---|
 | `OnNodeMoved` | On every drag step |
+| `OnNodeDragStart`, `OnNodeDragStop` | When a node drag starts moving / finishes (not fired on plain click or cancel) |
+| `OnNodeClick`, `OnNodeDoubleClick`, `OnNodeContextMenu` | Left click, double-click, or right-click (`gx, gy`) on a node |
+| `OnEdgeClick`, `OnEdgeDoubleClick`, `OnEdgeContextMenu` | Left click, double-click, or right-click (`gx, gy`) on an edge or its label |
+| `OnPaneContextMenu` | Right-click (`gx, gy`) on empty canvas space |
+| `OnConnectStart`, `OnConnectEnd` | When a new connection drag starts / ends (`ok=false` when released on empty space or invalid target) |
 | `OnConnect(e)` | A new edge was made |
 | `OnEdgeRemoved`, `OnNodeRemoved` | After deletion |
 | `OnEdgeReconnected(e, old)` | An edge endpoint was moved to another port |
@@ -134,7 +141,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
-- Geometry: `NodeSize(n)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
+- Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
 `ScreenToGraph` and `GraphToScreen` use canvas-local coordinates. `Origin()` is the canvas's top-left in window coordinates; add it to convert.
 

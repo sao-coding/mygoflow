@@ -249,17 +249,17 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 	animated := false
 	// 邊與 world 元素用同一個 transform，原點同為畫布左上角。
 	p.Transform(e.transform(), r.X, r.Y, func() {
-		for _, ed := range e.Graph.Edges {
+		drawEdge := func(ed *Edge) {
 			if e.conn.re == ed {
-				continue // 改接中：以預覽取代
+				return // 改接中：以預覽取代
 			}
 			rt, ok := e.edgeRoute(ed)
 			if !ok {
-				continue
+				return
 			}
 			x0, y0, x1, y1 := rt.q.bounds()
 			if !e.DisableCull && !e.visible(x0, y0, x1, y1, 20) {
-				continue
+				return
 			}
 			col := e.edgeColor(ed)
 			if e.strokeEdge(p, ed, rt, col, e.sel.HasEdge(ed.ID), r) {
@@ -267,6 +267,22 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 			}
 			if ed.Label != "" {
 				labeled = append(labeled, labelItem{ed, rt.q, col})
+			}
+		}
+		if e.ElevateEdgesOnSelect {
+			for _, ed := range e.Graph.Edges {
+				if !e.sel.HasEdge(ed.ID) {
+					drawEdge(ed)
+				}
+			}
+			for _, ed := range e.Graph.Edges {
+				if e.sel.HasEdge(ed.ID) {
+					drawEdge(ed)
+				}
+			}
+		} else {
+			for _, ed := range e.Graph.Edges {
+				drawEdge(ed)
 			}
 		}
 		if e.conn.on {
@@ -556,14 +572,31 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 	}
 	box.ObserveInput(func(ev ui.InputEvent) {
 		// 只旁觀（不攔截）press 來處理選取；不碰焦點，焦點由 Focusable 的節點/widget 自然取得。
-		if ev.Kind != ui.InputPointerDown || ev.Button != 0 || e.onPort(n, ev.X, ev.Y) {
+		if ev.Kind != ui.InputPointerDown || e.onPort(n, ev.X, ev.Y) {
 			return // 按在埠上：留給埠的 handler（連線/改接），不改變選取（否則會清掉「選取的邊」這個改接前提）
+		}
+		if ev.Button == 1 {
+			if e.OnNodeContextMenu != nil {
+				o := e.pos[n.ID]
+				e.OnNodeContextMenu(n, o[0]+ev.X, o[1]+ev.Y)
+			}
+			return
+		}
+		if ev.Button != 0 {
+			return
 		}
 		switch {
 		case ev.Mods&(ui.Shift|ui.Ctrl) != 0:
 			e.ToggleNode(n.ID)
 		case !e.sel.HasNode(n.ID):
 			e.SelectNode(n.ID)
+		}
+		if ev.Clicks >= 2 {
+			if e.OnNodeDoubleClick != nil {
+				e.OnNodeDoubleClick(n)
+			}
+		} else if e.OnNodeClick != nil {
+			e.OnNodeClick(n)
 		}
 	})
 	box.HandleInput(func(ev ui.InputEvent) bool {
@@ -641,6 +674,10 @@ func (e *Editor) portDot(c *ui.Context, n *Node, i int, out bool, side PortSide,
 		case ui.InputPointerMove:
 			if e.conn.on {
 				e.conn.x, e.conn.y = gx, gy
+				if e.AutoPanOnConnect {
+					sx, sy := e.GraphToScreen(gx, gy)
+					e.autoPan(sx, sy)
+				}
 			}
 			return true
 		case ui.InputPointerUp:
