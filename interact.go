@@ -191,7 +191,12 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		if dx == 0 && dy == 0 && !d.moved {
 			return true
 		}
-		d.moved = true
+		if !d.moved {
+			d.moved = true
+			if e.OnNodeDragStart != nil {
+				e.OnNodeDragStart(e.draggedNodes())
+			}
+		}
 		for id, o := range d.origin {
 			if m := e.Graph.Node(id); m != nil {
 				m.X, m.Y = o[0]+dx, o[1]+dy
@@ -199,6 +204,10 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 					e.OnNodeMoved(m)
 				}
 			}
+		}
+		if e.AutoPanOnNodeDrag {
+			sx, sy := e.GraphToScreen(gx, gy)
+			e.autoPan(sx, sy)
 		}
 		return true
 	case ui.InputPointerUp:
@@ -225,9 +234,47 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		} else if d.collapse == n.ID && !ev.Canceled {
 			e.SelectNode(n.ID) // 沒拖曳的一般點擊：多選收斂成這一個
 		}
+		if d.moved && !ev.Canceled && e.OnNodeDragStop != nil {
+			e.OnNodeDragStop(e.draggedNodes())
+		}
 		return true
 	}
 	return e.forward(ev, gx, gy)
+}
+
+func (e *Editor) draggedNodes() []*Node {
+	var res []*Node
+	for _, n := range e.Graph.Nodes {
+		if _, ok := e.drag.origin[n.ID]; ok {
+			res = append(res, n)
+		}
+	}
+	return res
+}
+
+// autoPan 在游標（畫布局部螢幕座標）靠近畫布邊緣 AutoPanMargin 內時平移視口。
+func (e *Editor) autoPan(sx, sy float32) {
+	w, h := e.size[0], e.size[1]
+	m, spd := e.AutoPanMargin, e.AutoPanSpeed
+	if w <= 0 || h <= 0 || m <= 0 || spd <= 0 {
+		return
+	}
+	var dx, dy float32
+	if sx < m {
+		dx = spd * min(max(1-sx/m, 0), 1)
+	} else if sx > w-m {
+		dx = -spd * min(max(1-(w-sx)/m, 0), 1)
+	}
+	if sy < m {
+		dy = spd * min(max(1-sy/m, 0), 1)
+	} else if sy > h-m {
+		dy = -spd * min(max(1-(h-sy)/m, 0), 1)
+	}
+	if dx != 0 || dy != 0 {
+		e.Viewport.PanX += dx
+		e.Viewport.PanY += dy
+		e.viewChanged()
+	}
 }
 
 // ---- 連線 / 改接 ----
@@ -250,6 +297,9 @@ func (e *Editor) beginConnect(ref PortRef, out bool, gx, gy float32) {
 		}
 	}
 	c.fixed, c.fixedOut = ref, out
+	if e.OnConnectStart != nil {
+		e.OnConnectStart(ref, out)
+	}
 }
 
 func (e *Editor) canConnect(from, to PortRef, ignore *Edge) bool {
@@ -310,6 +360,9 @@ func (e *Editor) finishConnect() {
 			if e.OnConnect != nil {
 				e.OnConnect(g.Edge(ed.ID))
 			}
+			if e.OnConnectEnd != nil {
+				e.OnConnectEnd(c.fixed, c.fixedOut, c.x, c.y, true)
+			}
 			e.notify(ch, true)
 			return
 		}
@@ -328,6 +381,9 @@ func (e *Editor) finishConnect() {
 		return
 	}
 	if c.re == nil {
+		if e.OnConnectEnd != nil {
+			e.OnConnectEnd(c.fixed, c.fixedOut, c.x, c.y, false)
+		}
 		return
 	}
 	// 改接的邊被放在沒有可用埠的地方：由回呼決定是否刪除（預設刪除）。
@@ -419,6 +475,26 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 	v := e.Viewport
 	switch ev.Kind {
 	case ui.InputPointerDown:
+		if ev.Button == 1 {
+			gx, gy := e.ScreenToGraph(ev.X, ev.Y)
+			if e.overNode(gx, gy) {
+				return false
+			}
+			ed := e.labelAt(ev.X, ev.Y)
+			if ed == nil {
+				ed = e.hitEdge(gx, gy)
+			}
+			if ed != nil {
+				if e.OnEdgeContextMenu != nil {
+					e.OnEdgeContextMenu(ed, gx, gy)
+				}
+				return true
+			}
+			if e.OnPaneContextMenu != nil {
+				e.OnPaneContextMenu(gx, gy)
+			}
+			return true
+		}
 		if ev.Button != 0 {
 			return false
 		}
@@ -436,6 +512,13 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 				e.ToggleEdge(ed.ID)
 			} else if !e.sel.HasEdge(ed.ID) || len(e.sel.Edges)+len(e.sel.Nodes) > 1 {
 				e.SelectEdge(ed.ID)
+			}
+			if ev.Clicks >= 2 {
+				if e.OnEdgeDoubleClick != nil {
+					e.OnEdgeDoubleClick(ed)
+				}
+			} else if e.OnEdgeClick != nil {
+				e.OnEdgeClick(ed)
 			}
 			return true
 		}

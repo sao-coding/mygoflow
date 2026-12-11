@@ -175,6 +175,50 @@ func (g *Graph) AddEdge(e *Edge) {
 	g.Edges = append(g.Edges, e)
 }
 
+// Incomers 回傳所有有邊連入 id 節點的上游節點（去重）。
+func (g *Graph) Incomers(id ID) []*Node {
+	var res []*Node
+	seen := map[ID]bool{}
+	for _, ed := range g.Edges {
+		if ed.To.Node == id && !seen[ed.From.Node] {
+			if n := g.Node(ed.From.Node); n != nil {
+				seen[ed.From.Node] = true
+				res = append(res, n)
+			}
+		}
+	}
+	return res
+}
+
+// Outgoers 回傳所有由 id 節點連出的下游節點（去重）。
+func (g *Graph) Outgoers(id ID) []*Node {
+	var res []*Node
+	seen := map[ID]bool{}
+	for _, ed := range g.Edges {
+		if ed.From.Node == id && !seen[ed.To.Node] {
+			if n := g.Node(ed.To.Node); n != nil {
+				seen[ed.To.Node] = true
+				res = append(res, n)
+			}
+		}
+	}
+	return res
+}
+
+// ConnectedEdges 回傳所有與 ids 中任一節點相連的邊（依 Graph.Edges 順序，去重）。
+func (g *Graph) ConnectedEdges(ids []ID) []*Edge {
+	if len(ids) == 0 {
+		return nil
+	}
+	var res []*Edge
+	for _, ed := range g.Edges {
+		if has(ids, ed.From.Node) || has(ids, ed.To.Node) {
+			res = append(res, ed)
+		}
+	}
+	return res
+}
+
 func portIndex(ports []Port, id string) int {
 	for i, p := range ports {
 		if p.ID == id {
