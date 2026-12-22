@@ -155,8 +155,11 @@ func (e *Editor) DeleteSelection() bool {
 
 // ---- 鍵盤 ----
 
-// handleKey 處理畫布或節點取得焦點時的快捷鍵：Delete/Backspace、Undo/Redo。
+// handleKey 處理畫布或節點取得焦點時的快捷鍵：Delete/Backspace、Undo/Redo、剪貼簿（見 clipboard.go）。
 func (e *Editor) handleKey(ev ui.InputEvent) bool {
+	if e.clipboardKey(ev) {
+		return true
+	}
 	cmd := ev.Mods&ui.Cmd != 0
 	switch {
 	case !cmd && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace):
@@ -630,7 +633,7 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 	case ui.InputZoom:
 		e.zoomAt(ev.X, ev.Y, ev.Scale)
 		return true
-	case ui.InputKeyDown:
+	case ui.InputKeyDown, ui.InputCommand:
 		return e.handleKey(ev)
 	}
 	return false

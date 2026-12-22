@@ -54,6 +54,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - Node resizing with corner and edge handles, minimum size, undo/redo
 - A global node extent, and per-node `NoDrag` / `NoSelect` / `NoDelete`
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
+- Copy, cut, paste and duplicate (Ctrl/Cmd+C, X, V, D) with fresh IDs, as one undo step (in-process clipboard)
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)
 

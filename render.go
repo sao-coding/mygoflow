@@ -602,7 +602,7 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 				ev.X, ev.Y = e.GraphToScreen(gx, gy)
 				return e.handleCanvas(ev)
 			}
-		case ui.InputKeyDown:
+		case ui.InputKeyDown, ui.InputCommand:
 			return e.handleKey(ev)
 		case ui.InputZoom:
 			o := e.pos[n.ID]

@@ -101,6 +101,12 @@ type Editor struct {
 
 	History *History
 
+	// Clipboard 是 Copy/Cut/Paste 使用的剪貼簿；nil = 第一次使用時建立本 Editor 專屬的一個。
+	Clipboard *Clipboard
+	// CloneData 在複製與每次貼上時複製 Node.Data（nil 的 Data 不呼叫）。未設定時沿用同一個值
+	// （淺複製）：Data 是指標、map 或 slice 時，副本與原件共用內容。
+	CloneData func(data any) any
+
 	// 連線驗證（在內建規則之後呼叫：不可自連、不可重複）。from 為輸出埠、to 為輸入埠。
 	CanConnect func(from, to PortRef) bool
 
