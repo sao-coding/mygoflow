@@ -16,25 +16,15 @@ const (
 
 // shield 讓浮層元素擋住畫布：按下/拖曳不會平移、清除選取或傳到下面的節點與邊。
 // handler 一律不接 press（不搶子 widget 的點擊）；MyGo 只把 press 交給 hit chain 中最內層的
-// handler，所以畫布收不到。鍵盤照節點的做法轉給畫布快捷鍵。
+// handler，所以畫布收不到。
+// 滾輪則會沿 hit chain 往外傳：先記下「來自浮層」，讓畫布的 handler 不接，浮層內的捲動容器才能捲動。
 func (e *Editor) shield(el ui.Element) {
 	el.HandleInput(func(ev ui.InputEvent) bool {
-		return ev.Kind == ui.InputKeyDown && e.handleKey(ev)
-	})
-	if b := el.Bounds(); b.W > 0 { // 上一幀的框，供滾輪判斷
-		e.overlayRects = append(e.overlayRects, ui.Rect{X: b.X - e.origin[0], Y: b.Y - e.origin[1], W: b.W, H: b.H})
-	}
-}
-
-// overOverlay 回報畫布局部座標 (x, y) 是否在浮層上。滾輪事件會沿 hit chain 傳到畫布，
-// 在浮層上時畫布不接，讓浮層內的捲動容器處理。
-func (e *Editor) overOverlay(x, y float32) bool {
-	for _, r := range e.overlayRects {
-		if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
-			return true
+		if ev.Kind == ui.InputScroll {
+			e.scrollShielded = true
 		}
-	}
-	return false
+		return false
+	})
 }
 
 // nodeToolbarView 在唯一被選取的節點旁，以固定螢幕大小顯示 NodeToolbar。

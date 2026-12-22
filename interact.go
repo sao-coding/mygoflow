@@ -613,7 +613,8 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 		e.panning = false
 		return true
 	case ui.InputScroll:
-		if e.overOverlay(ev.X, ev.Y) {
+		if e.scrollShielded {
+			e.scrollShielded = false
 			return false
 		}
 		if ev.Mods&ui.Ctrl != 0 { // Windows 滑鼠滾輪 Ctrl+wheel

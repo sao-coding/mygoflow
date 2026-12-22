@@ -71,6 +71,17 @@ type Editor struct {
 	MinimapSize  [2]float32 // 預設 {180, 120}
 	MinimapCache bool       // 以 ui.NewCanvas 快取 minimap 的節點層，預設 true
 
+	// Overlay 在每次 View 時呼叫，用 e.Panel 在畫布上放固定螢幕位置的 widget。
+	Overlay func(c *ui.Context)
+
+	// 內建控制列（放大、縮小、FitView、鎖定），預設關閉。鎖定 = 切換 ReadOnly。
+	Controls                                               bool
+	ControlsPosition                                       PanelPosition // 預設 PanelBottomLeft
+	ControlsHorizontal                                     bool          // 預設直排
+	ControlsHideZoom, ControlsHideFitView, ControlsHideLock bool
+	ControlsFitPadding                                     float32          // FitView 按鈕的留邊，預設 40
+	OnLockChange                                           func(locked bool) // 使用者按下鎖定按鈕後
+
 	// 選取時自動將節點/邊浮到最上層繪製。
 	ElevateNodesOnSelect bool
 	ElevateEdgesOnSelect bool
@@ -190,12 +201,13 @@ type Editor struct {
 	idx        map[ID]int  // lookup 的節點索引
 	missing    map[ID]bool // 本幀查不到的 ID
 	groups     map[ID]bool // 有子節點的節點（最近一次 drawOrder）
-	overlayRects []ui.Rect // 本幀浮層的框（畫布局部座標）
 	anim       viewAnim
 	clampKey   [6]float32  // 上次套用平移限制時的畫布大小與 TranslateExtent
 	ctx        *ui.Context // 供事件之外的視口呼叫要求重畫
 	applying   bool
 	skipped    ID // 本次按下因壓在群組內的邊上而略過選取的節點
+	// scrollShielded：目前的滾輪事件經過浮層，畫布不處理（見 shield）。
+	scrollShielded bool
 	labelRects map[ID]ui.Rect       // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
 	sideChoice map[sideKey]PortSide // SideBoth 埠每條邊上一次選的側（遲滯用）
 	used       map[useKey]bool      // 本幀被邊使用的埠側
@@ -215,6 +227,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
 	e.AutoPanMargin, e.AutoPanSpeed = 30, 12
 	e.NodeToolbarOffset = 8
+	e.ControlsPosition, e.ControlsFitPadding = PanelBottomLeft, 40
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
 	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
 	e.EdgeType, e.CornerRadius, e.SideHysteresis = EdgeBezier, 8, 24
@@ -426,10 +439,15 @@ func (e *Editor) View(c *ui.Context) {
 			}
 		})
 		e.edgeWidgets(c, true) // 群組內的邊：畫在節點之上
-		e.overlayRects = e.overlayRects[:0]
 		e.nodeToolbarView(c)
 		if e.Minimap && e.size[0] > 0 {
 			e.minimapView(c)
+		}
+		if e.Overlay != nil {
+			e.Overlay(c)
+		}
+		if e.Controls {
+			e.controlsView(c)
 		}
 	})
 }
