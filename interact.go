@@ -203,9 +203,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 			return true
 		}
 		nx, ny := gx-d.grabX, gy-d.grabY
-		if s := e.SnapGrid; s > 0 {
-			nx, ny = float32(math.Round(float64(nx/s)))*s, float32(math.Round(float64(ny/s)))*s
-		}
+		nx, ny = e.snapDrag(nx, ny)
 		dx, dy := nx-org[0], ny-org[1]
 		if dx == 0 && dy == 0 && !d.moved {
 			return true
@@ -224,6 +222,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 				}
 			}
 		}
+		e.updateHelperLines()
 		if e.AutoPanOnNodeDrag {
 			sx, sy := e.GraphToScreen(gx, gy)
 			e.autoPan(sx, sy)
@@ -234,6 +233,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 			return true
 		}
 		d.on = false
+		e.helpers = helperState{}
 		var moves []Move
 		for id, o := range d.origin {
 			m := e.Graph.Node(id)

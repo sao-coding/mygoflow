@@ -413,6 +413,7 @@ func (e *Editor) drawMarker(p *ui.Painter, m markerShape, col ui.Color, w float3
 
 // drawHandles 在節點上方畫「單選邊」兩端的改接把手（world 座標；r 為 world 的 layout 矩形）。
 func (e *Editor) drawHandles(p *ui.Painter, r ui.Rect) {
+	e.drawHelperLines(p, r)
 	ed := e.singleEdge()
 	if ed == nil || e.conn.re == ed {
 		return

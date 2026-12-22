@@ -11,6 +11,7 @@ func DarkStyle() Style {
 		NodeBorder: ui.RGB(62, 68, 84), NodeShadow: ui.RGBA(0, 0, 0, 0.30), MinimapBorder: ui.RGBA(255, 255, 255, 0.12),
 		EdgeLabel: ui.RGB(226, 229, 238), EdgeLabelBackground: ui.RGB(36, 40, 50), PortLabel: ui.RGB(170, 177, 192),
 		MinimapBackground: ui.RGBA(10, 11, 14, 0.85), MinimapNode: ui.RGB(110, 130, 180), MinimapView: ui.RGB(129, 140, 248),
+		HelperLine: ui.RGB(244, 114, 182),
 	}
 }
 
@@ -24,5 +25,6 @@ func LightStyle() Style {
 		NodeBorder: ui.RGB(209, 213, 222), NodeShadow: ui.RGBA(20, 24, 40, 0.10), MinimapBorder: ui.RGBA(0, 0, 0, 0.12),
 		EdgeLabel: ui.RGB(40, 44, 56), EdgeLabelBackground: ui.RGB(255, 255, 255), PortLabel: ui.RGB(104, 112, 130),
 		MinimapBackground: ui.RGBA(255, 255, 255, 0.9), MinimapNode: ui.RGB(150, 160, 190), MinimapView: ui.RGB(79, 70, 229),
+		HelperLine: ui.RGB(219, 39, 119),
 	}
 }
