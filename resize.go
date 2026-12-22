@@ -254,7 +254,11 @@ func (e *Editor) endResize(canceled bool) {
 			c.Moves = append(c.Moves, Move{k.n.ID, [2]float32{k.x, k.y}, [2]float32{k.n.X, k.n.Y}})
 		}
 	}
-	e.notify(c, true)
+	changes := []Change{c}
+	if p := e.parentOf(n); p != nil { // 只調整祖先群組：使用者手動設定的尺寸不在此覆寫
+		changes = append(changes, e.fitGroups(p.ID)...)
+	}
+	e.commit(changes)
 	if e.OnNodeResizeStop != nil {
 		e.OnNodeResizeStop(n)
 	}

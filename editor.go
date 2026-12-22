@@ -79,6 +79,12 @@ type Editor struct {
 	// GroupOpacity 是有子節點的節點底色不透明度（乘上原本的 alpha），預設 0.35，讓子節點之間的邊看得見。
 	GroupOpacity float32
 
+	// 動態群組（只作用於 Node.Group 的節點，見 grouping.go；ReadOnly 時停用）。
+	// DragToGroup：把節點拖進群組即納管、拖出即脫離。AutoFitGroups：群組撐大以包住子節點；
+	// AutoShrinkGroups 讓它也會收縮。GroupPadding 是子節點與群組邊緣的內距（圖單位，預設 20；上方另加標題列高）。
+	DragToGroup, AutoFitGroups, AutoShrinkGroups bool
+	GroupPadding                                 float32
+
 	// 縮放：NodesResizable 讓所有節點可縮放（或逐一設 Node.Resizable）；ReadOnly 時停用。
 	// ResizeMinWidth/Height 是預設下限（圖單位，預設 80 / 40）。
 	NodesResizable                  bool
@@ -148,6 +154,8 @@ type Editor struct {
 		grabY     float32
 		anchor    ID // 吸附格點所依據的移動中節點（primary 或其被選取的最上層祖先）
 		collapse  ID // 放開時若沒移動，把多選收斂成此節點
+
+		targets map[ID]bool // 拖曳中要高亮的目標群組
 	}
 	conn struct {
 		on       bool
@@ -210,6 +218,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.meas = map[ID][2]float32{}
 	e.GroupOpacity = 0.35
 	e.ResizeMinWidth, e.ResizeMinHeight = 80, 40
+	e.GroupPadding = 20
 	e.idx, e.missing, e.groups = map[ID]int{}, map[ID]bool{}, map[ID]bool{}
 	return e
 }

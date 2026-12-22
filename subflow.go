@@ -97,10 +97,10 @@ func (e *Editor) drawOrder() []*Node {
 	clear(e.groups)
 	nested := false
 	for _, n := range nodes {
-		if n.ParentID != "" {
-			nested = true
-			break
+		if n.Group {
+			e.groups[n.ID] = true
 		}
+		nested = nested || n.ParentID != ""
 	}
 	if !nested && !e.ElevateNodesOnSelect {
 		return nodes
@@ -177,7 +177,8 @@ func (e *Editor) groupEdgeAt(n *Node, gx, gy float32) bool {
 func (e *Editor) groupBackground(c ui.Color) ui.Color { return c.Alpha(e.GroupOpacity) }
 
 // SetParent 把節點改掛到 parent 底下（parent 為空 = 變成根節點），畫面上的絕對位置不變。
-// 以可逆的 ChangeReparent 提交（進 History、觸發 OnChange）。節點或父節點不存在、會形成循環、
+// 以可逆的 ChangeReparent 提交（進 History、觸發 OnChange）；
+// AutoFitGroups 調整到群組時併成一筆 ChangeBatch。節點或父節點不存在、會形成循環、
 // 或父節點沒有改變時回傳 false。
 func (e *Editor) SetParent(id, parent ID) bool {
 	n := e.Graph.Node(id)
@@ -198,9 +199,16 @@ func (e *Editor) SetParent(id, parent ID) bool {
 			seen[a] = true
 		}
 	}
+	var dirty []ID
+	if old := e.parentOf(n); old != nil {
+		dirty = append(dirty, old.ID)
+	}
 	c := e.reparent(n, p)
 	e.Graph.Apply(c)
-	e.notify(c, true)
+	if p != nil {
+		dirty = append(dirty, p.ID)
+	}
+	e.commit(append([]Change{c}, e.fitGroups(dirty...)...))
 	return true
 }
 

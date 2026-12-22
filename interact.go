@@ -9,6 +9,9 @@ import (
 // ---- 變更提交 / undo / redo ----
 
 func (e *Editor) notify(c Change, record bool) {
+	if record {
+		c = e.withAutoFit(c)
+	}
 	if record && e.History != nil && !e.applying {
 		e.History.Push(c)
 	}
@@ -113,6 +116,13 @@ func (e *Editor) DeleteSelection() bool {
 			batch = append(batch, c)
 		}
 	}
+	// 失去子節點的父群組（刪除後依剩下的子節點調整尺寸）。
+	var dirty []ID
+	for _, n := range g.Nodes {
+		if p := e.parentOf(n); p != nil && doomed[n.ID] && !doomed[p.ID] {
+			dirty = append(dirty, p.ID)
+		}
+	}
 	// 依 Graph.Nodes 順序由後往前刪。
 	var nodes []*Node
 	for i := len(g.Nodes) - 1; i >= 0; i-- {
@@ -141,24 +151,25 @@ func (e *Editor) DeleteSelection() bool {
 			e.OnNodeRemoved(n)
 		}
 	}
+	batch = append(batch, e.fitGroups(dirty...)...)
 	e.pruneSelection() // 受保護的節點仍保持選取
-	switch len(batch) {
-	case 0:
+	if len(batch) == 0 {
 		return false
-	case 1:
-		e.notify(batch[0], true)
-	default:
-		e.notify(Change{Kind: ChangeBatch, Batch: batch}, true)
 	}
+	e.commit(batch)
 	return true
 }
 
 // ---- 鍵盤 ----
 
-// handleKey 處理畫布或節點取得焦點時的快捷鍵：Delete/Backspace、Undo/Redo。
+// handleKey 處理畫布或節點取得焦點時的快捷鍵：Delete/Backspace、Undo/Redo，
+// 以及（DragToGroup 或 AutoFitGroups 開啟時）以 Escape 取消拖曳中的節點。
 func (e *Editor) handleKey(ev ui.InputEvent) bool {
 	cmd := ev.Mods&ui.Cmd != 0
 	switch {
+	case ev.Key == ui.KeyEscape && e.drag.on && (e.DragToGroup || e.AutoFitGroups):
+		e.cancelDrag()
+		return true
 	case !cmd && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace):
 		return e.DeleteSelection()
 	case cmd && ev.Key == ui.KeyZ && ev.Mods&ui.Shift == 0:
@@ -187,7 +198,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		if !e.sel.HasNode(n.ID) && !n.NoSelect { // 例如 Shift 點擊把它取消選取：不拖曳
 			return true
 		}
-		d.on, d.moved, d.primary = true, false, n.ID
+		d.on, d.moved, d.primary, d.targets = true, false, n.ID, nil
 		e.beginDrag(n, gx, gy)
 		d.collapse = ""
 		if len(e.sel.Nodes) > 1 && !n.NoSelect && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
@@ -224,6 +235,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 				}
 			}
 		}
+		e.updateDropHint()
 		if e.AutoPanOnNodeDrag {
 			sx, sy := e.GraphToScreen(gx, gy)
 			e.autoPan(sx, sy)
@@ -248,8 +260,10 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 				moves = append(moves, Move{id, o, [2]float32{m.X, m.Y}})
 			}
 		}
+		d.targets = nil
 		if len(moves) > 0 {
-			e.notify(Change{Kind: ChangeMove, Moves: moves}, true)
+			move := Change{Kind: ChangeMove, Moves: moves}
+			e.commit(append([]Change{move}, e.dropChanges(moves)...))
 		} else if d.collapse == n.ID && !ev.Canceled {
 			e.SelectNode(n.ID) // 沒拖曳的一般點擊：多選收斂成這一個
 		}

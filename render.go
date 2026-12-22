@@ -623,6 +623,7 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 			p.Stroke(r, st.border, st.radius, st.bw/z)
 		}
 	})
+	e.drawDropHint(box, n, st)
 	box.Children(func() {
 		k := &Card{e, n, st}
 		if render := e.NodeTypes[n.Type]; n.Type != "" && render != nil {
