@@ -55,6 +55,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - 全局节点范围限制，以及逐节点的 `NoDrag` / `NoSelect` / `NoDelete`
 - 多选（Shift/Ctrl 点击、框选）、群组拖拽、Delete 删除
 - 可逆的 `Change` 变更流（`OnChange`）和可选的 `History`（undo/redo）
+- 可选的对齐辅助线（拖拽时吸附其他节点的边缘与中线），以及对齐、等距分布选中节点的方法
 - 网格吸附、minimap、背景网格、视口裁剪（可处理数千节点）
 
 完整 API：[docs/API.md](docs/API.md)。
