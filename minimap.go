@@ -64,6 +64,9 @@ func (e *Editor) paintGrid(p *ui.Painter, bx, by, w, h, ox, oy, step float32) {
 
 // ---- Minimap ----
 
+// minimapMargin 是 minimap 與畫布右下角的距離（螢幕 px）。
+const minimapMargin = 12
+
 type mmap struct{ s, ox, oy float32 } // 圖座標 → minimap 局部座標：x = gx*s + ox
 
 // minimapMap 計算「節點外框」如何縮放進 minimap（留 8px 邊）。世界只由節點決定，不含視口：
@@ -86,7 +89,7 @@ func (e *Editor) minimapMap() (mmap, bool) {
 
 func (e *Editor) minimapView(c *ui.Context) {
 	w, h := e.MinimapSize[0], e.MinimapSize[1]
-	mm := ui.Box(c).Absolute().Right(12).Bottom(12).Size(w, h).Radius(6).Clip().Background(e.Style.MinimapBackground)
+	mm := ui.Box(c).Absolute().Right(minimapMargin).Bottom(minimapMargin).Size(w, h).Radius(6).Clip().Background(e.Style.MinimapBackground)
 	mm.Draw(e.drawMinimap)
 	mm.HandleInput(e.minimapInput)
 }

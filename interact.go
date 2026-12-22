@@ -439,6 +439,9 @@ func (e *Editor) finishConnect() {
 		if e.OnConnectEnd != nil {
 			e.OnConnectEnd(c.fixed, c.fixedOut, c.x, c.y, false)
 		}
+		if !ok {
+			e.openConnectMenu(c.fixed, c.fixedOut, c.x, c.y)
+		}
 		return
 	}
 	// 改接的邊被放在沒有可用埠的地方：由回呼決定是否刪除（預設刪除）。
@@ -550,12 +553,12 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 				if e.OnEdgeContextMenu != nil {
 					e.OnEdgeContextMenu(ed, gx, gy)
 				}
-				return true
+				return !e.hasMenus() // 回傳 false，MyGo 才會開啟畫布的 PopoverMenu
 			}
 			if e.OnPaneContextMenu != nil {
 				e.OnPaneContextMenu(gx, gy)
 			}
-			return true
+			return !e.hasMenus()
 		}
 		if ev.Button != 0 {
 			return false
