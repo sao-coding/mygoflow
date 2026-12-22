@@ -2,6 +2,7 @@ package mygoflow
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -117,6 +118,14 @@ type Editor struct {
 
 	History *History
 
+	// 節點搜尋與 quick-add 面板（見 palette.go），預設不開啟、不綁快捷鍵。
+	// NodeMatcher 非 nil 時取代預設的「標題或 ID」比對（query 已去除頭尾空白，可能為空）。
+	NodeMatcher       func(n *Node, query string) bool
+	NodeCatalog       []NodeTemplate // quick-add 可新增的節點類型
+	PalettePosition   PanelPosition  // 預設 PanelTopCenter
+	PaletteMaxResults int            // 清單最多顯示筆數，預設 50
+	SearchDuration    time.Duration  // 搜尋結果置中的動畫時間，預設 250ms；<= 0 = 立即
+
 	// TranslateExtent 限制平移範圍（圖座標矩形，W 或 H <= 0 = 不限制）。可見範圍比它大時置中。
 	TranslateExtent ui.Rect
 
@@ -212,6 +221,7 @@ type Editor struct {
 	sideChoice map[sideKey]PortSide // SideBoth 埠每條邊上一次選的側（遲滯用）
 	used       map[useKey]bool      // 本幀被邊使用的埠側
 	widgets    edgeWidgetState      // EdgeContent 的狀態
+	palette    paletteState         // 搜尋 / quick-add 面板
 }
 
 // NewEditor 建立編輯器。vp 的 Zoom 為 0 時視為 1。
@@ -227,6 +237,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
 	e.AutoPanMargin, e.AutoPanSpeed = 30, 12
 	e.NodeToolbarOffset = 8
+	e.PalettePosition, e.PaletteMaxResults, e.SearchDuration = PanelTopCenter, paletteMaxResults, 250*time.Millisecond
 	e.ControlsPosition, e.ControlsFitPadding = PanelBottomLeft, 40
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
 	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
@@ -449,6 +460,7 @@ func (e *Editor) View(c *ui.Context) {
 		if e.Controls {
 			e.controlsView(c)
 		}
+		e.paletteView(c) // 最後建立：蓋在其他浮層之上
 	})
 }
 
