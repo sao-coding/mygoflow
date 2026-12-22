@@ -61,6 +61,10 @@ type Node struct {
 	// ParentID 非空時此節點是子節點（見 subflow.go）；Extent 限制其移動範圍。
 	ParentID ID
 	Extent   Extent
+	// Resizable：選取時顯示縮放把手（Editor.NodesResizable 可全域開啟）。
+	// MinWidth、MinHeight 是縮放下限，0 = Editor.ResizeMinWidth/ResizeMinHeight。
+	Resizable           bool
+	MinWidth, MinHeight float32
 }
 
 // ArrowKind 是邊的箭頭：End = 在 To 端（輸入埠）指向節點，Start = 在 From 端（輸出埠）指向來源節點。

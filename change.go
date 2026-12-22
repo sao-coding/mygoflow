@@ -13,6 +13,7 @@ const (
 	ChangeEditEdge                         // 邊的 Label/Arrow 改變（Edge 為新值、Old 為舊值）
 	ChangeBatch                            // 多個 Change，依序套用；反向則逆序
 	ChangeReparent                         // 節點改換父節點（Parent 欄位）
+	ChangeResize                           // 節點縮放（Resize 欄位；Moves 為跟著調整的子節點）
 )
 
 // Move 是一個節點的位移記錄。
@@ -42,12 +43,19 @@ type Change struct {
 	Index  int   // 邊或節點在切片中的位置（還原時插回原處）
 	Batch  []Change
 	Parent Reparent // ChangeReparent
+	Resize Resize   // ChangeResize
 }
 
 // Inverse 回傳 c 的反向變更。
 func (c Change) Inverse() Change {
 	r := c
 	switch c.Kind {
+	case ChangeResize:
+		r.Resize.From, r.Resize.To = c.Resize.To, c.Resize.From
+		r.Moves = make([]Move, len(c.Moves))
+		for i, m := range c.Moves {
+			r.Moves[i] = Move{m.ID, m.To, m.From}
+		}
 	case ChangeMove:
 		r.Moves = make([]Move, len(c.Moves))
 		for i, m := range c.Moves {
@@ -79,6 +87,16 @@ func (c Change) Inverse() Change {
 // 一般請用 Editor.ApplyChange，它會一併處理選取與回呼。
 func (g *Graph) Apply(c Change) {
 	switch c.Kind {
+	case ChangeResize:
+		if n := g.Node(c.Resize.ID); n != nil {
+			t := c.Resize.To
+			n.X, n.Y, n.W, n.H = t[0], t[1], t[2], t[3]
+		}
+		for _, m := range c.Moves {
+			if n := g.Node(m.ID); n != nil {
+				n.X, n.Y = m.To[0], m.To[1]
+			}
+		}
 	case ChangeMove:
 		for _, m := range c.Moves {
 			if n := g.Node(m.ID); n != nil {

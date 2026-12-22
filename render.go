@@ -581,7 +581,7 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 	}
 	box.ObserveInput(func(ev ui.InputEvent) {
 		// 只旁觀（不攔截）press 來處理選取；不碰焦點，焦點由 Focusable 的節點/widget 自然取得。
-		if ev.Kind != ui.InputPointerDown || e.onPort(n, ev.X, ev.Y) {
+		if ev.Kind != ui.InputPointerDown || e.onPort(n, ev.X, ev.Y) || e.onResizeHandle(n, ev.X, ev.Y) {
 			return // 按在埠上：留給埠的 handler（連線/改接），不改變選取（否則會清掉「選取的邊」這個改接前提）
 		}
 		o := e.pos[n.ID]
@@ -630,6 +630,7 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 		} else {
 			e.defaultCard(c, n, k)
 		}
+		e.resizers(c, n, st)
 		for i := range n.Inputs {
 			e.port(c, n, i, false, st)
 		}

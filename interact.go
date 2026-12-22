@@ -22,6 +22,7 @@ func (e *Editor) notify(c Change, record bool) {
 func (e *Editor) ApplyChange(c Change) {
 	e.Graph.Apply(c)
 	clear(e.missing)
+	e.remeasure(c)
 	e.pruneSelection()
 	e.notify(c, false)
 }
