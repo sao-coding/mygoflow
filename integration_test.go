@@ -57,3 +57,35 @@ func TestEdgeWidgetInsideGroupClickable(t *testing.T) {
 		t.Error("刪除應可復原")
 	}
 }
+
+// 視口操作與 NodeToolbar 對子節點使用絕對座標；浮層蓋在群組上仍可點擊。
+func TestViewportAndToolbarOnChildNode(t *testing.T) {
+	h := subHarness(t, 1)
+	clicked := 0
+	h.ed.NodeToolbarPosition = ToolbarBottom
+	h.ed.NodeToolbar = func(c *ui.Context, n *Node) {
+		if ui.Button(c, "TB").Clicked() {
+			clicked++
+		}
+	}
+	h.ed.SelectNode("k1")
+	h.ed.CenterOnNode("k1")
+	h.tt.Frame()
+	h.tt.Frame()
+	w, hh := h.ed.CanvasSize()
+	if gx, gy := h.ed.ScreenToGraph(w/2, hh/2); !near2(gx, 190) || !near2(gy, 205) { // k1 絕對中心
+		t.Errorf("畫布中心 = (%v,%v)，應為 (190,205)", gx, gy)
+	}
+	r, ok := h.tt.Find("TB")
+	if !ok {
+		t.Fatal("找不到 toolbar")
+	}
+	if cx := r.X + r.W/2; cx < w/2-3 || cx > w/2+3 {
+		t.Errorf("toolbar 中心 x = %v，應約為 %v", cx, w/2)
+	}
+	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.Frame()
+	if clicked != 1 || !h.ed.Selection().HasNode("k1") {
+		t.Errorf("clicked=%d sel=%v", clicked, h.ed.Selection())
+	}
+}

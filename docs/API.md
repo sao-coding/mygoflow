@@ -191,6 +191,36 @@ editor.NodeToolbarOffset = 8                     // gap to the node, screen px
 
 Shown beside the node when exactly one node is selected. Its widgets keep a constant screen size and follow pan, zoom and dragging. They are laid out in a row. Pressing, dragging or scrolling on the toolbar never reaches the canvas, nodes or edges beneath.
 
+## Panels and controls
+
+`Editor.Overlay` runs on every `View`, above nodes and edges; call `editor.Panel(c, pos, fn)` inside it to put any widgets at a fixed screen position:
+
+```go
+editor.Overlay = func(c *ui.Context) {
+    editor.Panel(c, mygoflow.PanelTopRight, func() {
+        if ui.Button(c, "Save").Clicked() {
+            save()
+        }
+    })
+}
+```
+
+Positions: `PanelTopLeft`, `PanelTopCenter`, `PanelTopRight`, `PanelBottomLeft`, `PanelBottomCenter`, `PanelBottomRight`, `PanelLeftCenter`, `PanelRightCenter`, 12 px from the edges. `Panel` returns the panel element (a column) so you can style it; it has no look of its own. Pressing, dragging, right-clicking or scrolling on a panel never reaches the canvas, nodes or edges beneath, while the canvas around it works as usual. Panels at the same position overlap. `PanelBottomRight` sits above the minimap when it is on.
+
+As with widgets inside nodes, a button that takes the keyboard focus also takes it from the canvas, so Delete and Undo wait for the next click on the canvas. Call `KeepFocus()` on the panel (or on a button) to leave the focus where it is; do not do that on a panel containing a text field.
+
+**Controls.** `Editor.Controls = true` adds Zoom In, Zoom Out, Fit View and Lock buttons (named "Zoom in", "Zoom out", "Fit view", "Lock" / "Unlock" for screen readers and tooltips). They use `Style` colors, keep the keyboard focus where it is, and the zoom buttons are disabled at `MinZoom` / `MaxZoom`.
+
+| Field | Meaning |
+|---|---|
+| `ControlsPosition` | A `PanelPosition`; default `PanelBottomLeft` |
+| `ControlsHorizontal` | A row instead of a column |
+| `ControlsHideZoom`, `ControlsHideFitView`, `ControlsHideLock` | Leave buttons out |
+| `ControlsFitPadding` | Padding used by Fit View, default 40 screen px |
+| `OnLockChange(locked)` | Called after the user presses Lock / Unlock |
+
+Lock toggles `ReadOnly`: no connecting, reconnecting or deleting, but nodes can still be moved and selected, and pan and zoom keep working.
+
 ## Changes and history
 
 ```go
@@ -370,5 +400,6 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - There is no port type system; use `CanConnect`.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.
+- Panels and the node toolbar block presses that start on them; a connection or node drag that starts elsewhere and is released over one still acts on what is beneath.
 - `GridCache` looks blurry at fractional pan offsets and on high-DPI displays, so it is off by default.
 - MyGo v0.10.0 is 0.x; its API may change.
