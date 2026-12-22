@@ -180,6 +180,12 @@ func (e *Editor) moveResize(gx, gy float32) {
 		pw, ph := e.NodeSize(p)
 		lox, loy, hix, hiy = 0, 0, pw, ph
 	}
+	if r := e.NodeExtent; r.W > 0 && r.H > 0 {
+		ax, ay := e.abs(n)
+		px, py := ax-n.X, ay-n.Y // 父節點的絕對位置
+		lox, loy = max(lox, r.X-px), max(loy, r.Y-py)
+		hix, hiy = min(hix, r.X+r.W-px), min(hiy, r.Y+r.H-py)
+	}
 	// ExtentParent 的子節點（原本就在裡面的）不可被縮到外面。
 	klx, kly, khx, khy := inf, inf, -inf, -inf
 	for _, k := range s.kids {

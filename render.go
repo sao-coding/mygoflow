@@ -653,6 +653,7 @@ func (e *Editor) pressNode(n *Node, ev ui.InputEvent) {
 		return
 	}
 	switch {
+	case n.NoSelect: // 不改變目前的選取
 	case ev.Mods&(ui.Shift|ui.Ctrl) != 0:
 		e.ToggleNode(n.ID)
 	case !e.sel.HasNode(n.ID):

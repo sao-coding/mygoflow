@@ -52,6 +52,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - Clean default node cards (dark and light styles), a `NodeStyle` for per-editor and per-node styling, and custom node types (`Editor.NodeTypes`) where you draw the whole card
 - Sub flows: child nodes with parent-relative positions, nesting, `ExtentParent`, delete and undo of whole groups
 - Node resizing with corner and edge handles, minimum size, undo/redo
+- A global node extent, and per-node `NoDrag` / `NoSelect` / `NoDelete`
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)

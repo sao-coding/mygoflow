@@ -100,15 +100,18 @@ func (e *Editor) DeleteSelection() bool {
 			rmEdge(ed)
 		}
 	}
-	// 要刪的節點 = 選取的節點 + 它們的子孫。
-	doomed := map[ID]bool{}
-	for _, id := range e.sel.Nodes {
-		if g.Node(id) != nil {
-			doomed[id] = true
+	// 要刪的節點 = 選取的節點 + 它們的子孫（NoDelete 除外）。
+	doomed := e.doomedNodes(e.sel.Nodes)
+	// 父節點要被刪、自己留下的節點：改掛到最近的存活祖先（絕對位置不變）。須在移除任何節點前做。
+	for _, n := range g.Nodes {
+		if p := e.parentOf(n); p != nil && !doomed[n.ID] && doomed[p.ID] {
+			for p != nil && doomed[p.ID] {
+				p = e.parentOf(p)
+			}
+			c := e.reparent(n, p)
+			g.Apply(c)
+			batch = append(batch, c)
 		}
-	}
-	for _, n := range e.descendants(doomed) {
-		doomed[n.ID] = true
 	}
 	// 依 Graph.Nodes 順序由後往前刪。
 	var nodes []*Node
@@ -138,7 +141,7 @@ func (e *Editor) DeleteSelection() bool {
 			e.OnNodeRemoved(n)
 		}
 	}
-	e.setSel(Selection{})
+	e.pruneSelection() // 受保護的節點仍保持選取
 	switch len(batch) {
 	case 0:
 		return false
@@ -181,13 +184,13 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		if ev.Button != 0 {
 			return false
 		}
-		if !e.sel.HasNode(n.ID) { // 例如 Shift 點擊把它取消選取：不拖曳
+		if !e.sel.HasNode(n.ID) && !n.NoSelect { // 例如 Shift 點擊把它取消選取：不拖曳
 			return true
 		}
 		d.on, d.moved, d.primary = true, false, n.ID
 		e.beginDrag(n, gx, gy)
 		d.collapse = ""
-		if len(e.sel.Nodes) > 1 && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
+		if len(e.sel.Nodes) > 1 && !n.NoSelect && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
 			d.collapse = n.ID
 		}
 		return true
@@ -263,16 +266,20 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 func (e *Editor) beginDrag(n *Node, gx, gy float32) {
 	d := &e.drag
 	d.origin = map[ID][2]float32{}
+	// 不能選取而未選取的節點：只拖曳自己。按在 NoDrag 節點上：什麼都不動。
+	ids := e.sel.Nodes
+	if !e.sel.HasNode(n.ID) {
+		ids = []ID{n.ID}
+	}
 	selected := map[ID]bool{}
-	for _, id := range e.sel.Nodes {
-		selected[id] = true
+	for _, id := range ids {
+		if m := e.lookup(id); m != nil && !m.NoDrag && !n.NoDrag {
+			selected[id] = true
+		}
 	}
 	anchor := n
 	for id := range selected {
 		m := e.lookup(id)
-		if m == nil {
-			continue
-		}
 		covered := false
 		for _, a := range ancestry(m, e.lookup)[1:] {
 			covered = covered || selected[a.ID]
@@ -509,7 +516,7 @@ func (e *Editor) boxSelect() {
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
 		x, y := e.abs(n)
-		if x+w >= gx0 && x <= gx1 && y+h >= gy0 && y <= gy1 && !has(s.Nodes, n.ID) {
+		if !n.NoSelect && x+w >= gx0 && x <= gx1 && y+h >= gy0 && y <= gy1 && !has(s.Nodes, n.ID) {
 			s.Nodes = append(s.Nodes, n.ID)
 		}
 	}

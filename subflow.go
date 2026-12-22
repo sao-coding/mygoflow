@@ -150,6 +150,13 @@ func (e *Editor) clampMove(n *Node, x, y float32) (float32, float32) {
 			x, y = max(min(x, pw-w), 0), max(min(y, ph-h), 0)
 		}
 	}
+	if r := e.NodeExtent; r.W > 0 && r.H > 0 { // 比範圍大的節點對齊左上
+		w, h := e.NodeSize(n)
+		ax, ay := e.abs(n)
+		px, py := ax-n.X, ay-n.Y // 父節點的絕對位置
+		x = max(min(x, r.X+r.W-w-px), r.X-px)
+		y = max(min(y, r.Y+r.H-h-py), r.Y-py)
+	}
 	return x, y
 }
 
@@ -209,16 +216,24 @@ func (e *Editor) reparent(n, p *Node) Change {
 	return Change{Kind: ChangeReparent, Parent: r}
 }
 
-// descendants 回傳 ids 中節點的所有子孫（依實際生效的父子關係）。
-func (e *Editor) descendants(ids map[ID]bool) []*Node {
-	var res []*Node
+// doomedNodes 回傳 DeleteSelection 要刪除的節點：選取的節點與其子孫。NoDelete 的節點會保留，
+// 它底下的子樹也一併保留（除非子樹中的節點本身被選取）。
+func (e *Editor) doomedNodes(selected []ID) map[ID]bool {
+	sel := map[ID]bool{}
+	for _, id := range selected {
+		sel[id] = true
+	}
+	res := map[ID]bool{}
+	if len(sel) == 0 {
+		return res
+	}
 	for _, n := range e.Graph.Nodes {
-		if n.ParentID == "" || ids[n.ID] {
-			continue
-		}
-		for _, a := range ancestry(n, e.lookup)[1:] {
-			if ids[a.ID] {
-				res = append(res, n)
+		for _, a := range ancestry(n, e.lookup) { // 由自己往上：先遇到受保護的就留下
+			if a.NoDelete {
+				break
+			}
+			if sel[a.ID] {
+				res[n.ID] = true
 				break
 			}
 		}

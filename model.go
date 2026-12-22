@@ -65,6 +65,9 @@ type Node struct {
 	// MinWidth、MinHeight 是縮放下限，0 = Editor.ResizeMinWidth/ResizeMinHeight。
 	Resizable           bool
 	MinWidth, MinHeight float32
+	// 互動限制（零值 = 全部允許）。NoDrag：不能拖曳（父節點移動時仍跟著走）；NoSelect：點擊與框選不會選取它
+	// （仍可拖曳；程式化選取不受限）；NoDelete：DeleteSelection 不會刪除它。
+	NoDrag, NoSelect, NoDelete bool
 }
 
 // ArrowKind 是邊的箭頭：End = 在 To 端（輸入埠）指向節點，Start = 在 From 端（輸出埠）指向來源節點。

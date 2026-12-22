@@ -44,6 +44,7 @@ type Node struct {
     Extent   Extent // ExtentNone (default) or ExtentParent: keep inside the parent
     Resizable bool  // show resize handles when selected (or Editor.NodesResizable)
     MinWidth, MinHeight float32 // resize lower bound; 0 = Editor.ResizeMinWidth/Height
+    NoDrag, NoSelect, NoDelete bool // interaction limits; zero = allowed
 }
 
 type Edge struct {
@@ -95,6 +96,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `PortSnap`, `HitTolerance` | Connection snap radius and edge hit tolerance, in screen px. |
 | `DisableCull`, `DisableGrid` | Turn off viewport culling / background grid. |
 | `NodesResizable`, `ResizeMinWidth`, `ResizeMinHeight` | Resizing for every node (off) and the default lower bound (80 × 40), see "Resizing". |
+| `NodeExtent` | Rectangle in graph coordinates that dragged and resized nodes stay inside; zero = none. |
 | `GroupOpacity` | Alpha multiplier of the background of a node that has children (0.35), see "Sub flows". |
 | `ElevateNodesOnSelect`, `ElevateEdgesOnSelect` | Render selected nodes / edges on top of unselected ones. |
 | `AutoPanOnNodeDrag`, `AutoPanOnConnect` | Auto-pan the viewport when dragging a node or connection near canvas edges (`AutoPanMargin` default 30px, `AutoPanSpeed` default 12px). |
@@ -228,6 +230,18 @@ Set `Node.Resizable`, or `Editor.NodesResizable` for all nodes. A selected node 
 - `SnapGrid` snaps the dragged side, and `ExtentParent` keeps it inside the parent.
 - Resizing a parent from the left or top keeps its children where they are on screen (their relative positions are changed in the same `ChangeResize`). A parent cannot be shrunk past a child with `ExtentParent`.
 - A drag the system cancels restores the node.
+
+## Limiting interaction
+
+**Node extent.** `Editor.NodeExtent` (a `ui.Rect` in graph coordinates; unused while `W` or `H` is 0) clamps dragging and resizing, using absolute positions for child nodes. A node larger than the rectangle aligns to its top-left. Only the node being moved is checked, not the children that travel with it, and positions you set yourself are not corrected.
+
+**Per-node flags.** All default to false, which allows the action.
+
+| Flag | Effect |
+|---|---|
+| `NoDrag` | The node cannot be dragged, and pressing it moves nothing, not even the rest of the selection. It is left out of group drags. A child still travels with a moving parent. Resizing is not affected. |
+| `NoSelect` | Clicking it leaves the selection unchanged and box select skips it. It can still be dragged (alone, when unselected). `SelectNode` and `SelectNodes` still work. |
+| `NoDelete` | `DeleteSelection` keeps it, together with its edges, except edges that are selected or whose other end is deleted. If its parent is deleted it survives with its whole subtree (apart from nodes in it that are selected themselves), re-parented to the nearest surviving ancestor at the same place on screen, in the same undoable change. |
 
 ## Edge paths, markers, dashes and animation
 

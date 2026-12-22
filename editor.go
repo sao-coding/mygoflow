@@ -86,6 +86,9 @@ type Editor struct {
 	OnNodeResize                    func(n *Node) // 縮放中尺寸或位置改變時
 	OnNodeResizeStop                func(n *Node) // 縮放提交後（有改變且未取消）
 
+	// NodeExtent 是拖曳與縮放節點時不可超出的範圍（圖座標）；W 或 H <= 0（零值）= 不限制。
+	NodeExtent ui.Rect
+
 	// History 非 nil 時，Editor 自動記錄使用者操作並處理 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z。
 	// 邊標籤：固定「螢幕」字級 EdgeLabelSize（不隨 zoom 縮放，任何縮放下都可讀；pill 與點擊範圍亦為螢幕大小），
 	// zoom 低於 EdgeLabelMinZoom 時隱藏以免擁擠。箭頭 ArrowSize 為圖單位，隨 zoom 縮放（與節點、邊同比例）。
