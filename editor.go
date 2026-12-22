@@ -106,6 +106,14 @@ type Editor struct {
 
 	History *History
 
+	// TranslateExtent 限制平移範圍（圖座標矩形，W 或 H <= 0 = 不限制）。可見範圍比它大時置中。
+	TranslateExtent ui.Rect
+
+	// NodeToolbar 非 nil 時，在「唯一被選取的節點」旁以固定螢幕大小顯示任意 widget（例如刪除、複製按鈕）。
+	NodeToolbar         func(c *ui.Context, n *Node)
+	NodeToolbarPosition ToolbarPosition // 預設 ToolbarTop
+	NodeToolbarOffset   float32         // 與節點的間距（螢幕 px），預設 8
+
 	// 連線驗證（在內建規則之後呼叫：不可自連、不可重複）。from 為輸出埠、to 為輸入埠。
 	CanConnect func(from, to PortRef) bool
 
@@ -182,6 +190,10 @@ type Editor struct {
 	idx        map[ID]int  // lookup 的節點索引
 	missing    map[ID]bool // 本幀查不到的 ID
 	groups     map[ID]bool // 有子節點的節點（最近一次 drawOrder）
+	overlayRects []ui.Rect // 本幀浮層的框（畫布局部座標）
+	anim       viewAnim
+	clampKey   [6]float32  // 上次套用平移限制時的畫布大小與 TranslateExtent
+	ctx        *ui.Context // 供事件之外的視口呼叫要求重畫
 	applying   bool
 	skipped    ID // 本次按下因壓在群組內的邊上而略過選取的節點
 	labelRects map[ID]ui.Rect       // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
@@ -202,6 +214,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.DefaultWidth, e.DefaultHeight, e.MinNodeWidth = 200, 120, 160
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
 	e.AutoPanMargin, e.AutoPanSpeed = 30, 12
+	e.NodeToolbarOffset = 8
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
 	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
 	e.EdgeType, e.CornerRadius, e.SideHysteresis = EdgeBezier, 8, 24
@@ -320,21 +333,6 @@ func hasPortLabels(n *Node) bool {
 	return false
 }
 
-// FitView 讓所有節點完整落在上一幀的畫布內（留 pad 螢幕 px 邊）。畫布尚未量測時不動作。
-func (e *Editor) FitView(pad float32) {
-	if len(e.Graph.Nodes) == 0 || e.size[0] <= 0 {
-		return
-	}
-	x0, y0, x1, y1 := e.graphBounds()
-	w, h := max(x1-x0, 1), max(y1-y0, 1)
-	z := min(max(min((e.size[0]-2*pad)/w, (e.size[1]-2*pad)/h), e.MinZoom), e.MaxZoom)
-	v := e.Viewport
-	v.Zoom = z
-	v.PanX = (e.size[0]-w*z)/2 - x0*z
-	v.PanY = (e.size[1]-h*z)/2 - y0*z
-	e.viewChanged()
-}
-
 // NodesBounds 回傳指定節點（ids 為 nil 時為全部節點）在圖座標中的外框 (x, y, w, h)。
 // 沒有符合的節點時 ok = false。
 func (e *Editor) NodesBounds(ids []ID) (x, y, w, h float32, ok bool) {
@@ -368,6 +366,7 @@ func (e *Editor) graphBounds() (x0, y0, x1, y1 float32) {
 }
 
 func (e *Editor) viewChanged() {
+	*e.Viewport = e.clampViewport(*e.Viewport) // 所有視口變更都經過這裡
 	if e.OnViewportChange != nil {
 		e.OnViewportChange(*e.Viewport)
 	}
@@ -380,6 +379,7 @@ func (e *Editor) transform() ui.Transform {
 
 // zoomAt 以 (sx,sy)（畫布局部座標）為錨點縮放，游標下的圖座標點保持不動。
 func (e *Editor) zoomAt(sx, sy, factor float32) {
+	e.stopTransition()
 	v := e.Viewport
 	nz := min(max(v.Zoom*factor, e.MinZoom), e.MaxZoom)
 	if nz == v.Zoom {
@@ -404,6 +404,8 @@ func (e *Editor) View(c *ui.Context) {
 		e.size = [2]float32{b.W, b.H}
 		e.origin = [2]float32{b.X, b.Y}
 	}
+	e.ctx = c
+	e.stepViewport(c) // 必須在建立 world 之前
 	outer.Children(func() {
 		clear(e.missing)
 		e.edgeWidgets(c, false) // 在 world 之前：畫在節點之下
@@ -424,6 +426,8 @@ func (e *Editor) View(c *ui.Context) {
 			}
 		})
 		e.edgeWidgets(c, true) // 群組內的邊：畫在節點之上
+		e.overlayRects = e.overlayRects[:0]
+		e.nodeToolbarView(c)
 		if e.Minimap && e.size[0] > 0 {
 			e.minimapView(c)
 		}
@@ -494,7 +498,9 @@ func (e *Editor) previewColor(n *Node, out bool, i int) ui.Color {
 // ZoomBy 以畫布中心為錨點把縮放乘上 factor（夾在 MinZoom..MaxZoom），供工具列的 +/− 按鈕使用。
 func (e *Editor) ZoomBy(factor float32) {
 	if e.size[0] > 0 {
+		e.stopTransition()
 		e.zoomAt(e.size[0]/2, e.size[1]/2, factor)
+		e.invalidate()
 	}
 }
 

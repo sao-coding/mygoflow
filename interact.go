@@ -326,6 +326,7 @@ func (e *Editor) autoPan(sx, sy float32) {
 		dy = -spd * min(max(1-(h-sy)/m, 0), 1)
 	}
 	if dx != 0 || dy != 0 {
+		e.stopTransition()
 		e.Viewport.PanX += dx
 		e.Viewport.PanY += dy
 		e.viewChanged()
@@ -568,6 +569,7 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 		if e.overNode(gx, gy) {
 			return false
 		}
+		e.stopTransition()
 		ed := e.labelAt(ev.X, ev.Y) // 標籤 pill（螢幕空間）優先於曲線命中
 		if ed == nil {
 			ed = e.hitEdge(gx, gy)
@@ -611,9 +613,13 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 		e.panning = false
 		return true
 	case ui.InputScroll:
+		if e.overOverlay(ev.X, ev.Y) {
+			return false
+		}
 		if ev.Mods&ui.Ctrl != 0 { // Windows 滑鼠滾輪 Ctrl+wheel
 			e.zoomAt(ev.X, ev.Y, float32(math.Exp(float64(-ev.DY*e.ZoomSpeed))))
 		} else {
+			e.stopTransition()
 			v.PanX -= ev.DX
 			v.PanY -= ev.DY
 			e.viewChanged()

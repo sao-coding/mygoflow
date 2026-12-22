@@ -153,10 +153,43 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
 - Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
-- Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
+- Viewport: `FitView(pad)`, `FitViewNodes(ids, pad)`, `FitBounds(rect, pad)`, `CenterOnNode(id)`, `SetCenter(x, y, zoom)`, `Transition(d)` (animated forms, see "Viewport control"), `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
 `ScreenToGraph` and `GraphToScreen` use canvas-local coordinates. `Origin()` is the canvas's top-left in window coordinates; add it to convert.
+
+## Viewport control
+
+```go
+editor.FitView(48)                        // instant
+editor.FitViewNodes([]mygoflow.ID{"a"}, 48)
+editor.FitBounds(ui.Rect{X: 0, Y: 0, W: 800, H: 600}, 16) // graph coordinates
+editor.CenterOnNode("a")                  // keeps the zoom
+editor.SetCenter(100, 200, 1.5)           // zoom <= 0 keeps the current zoom
+
+// The same five calls, animated:
+editor.Transition(300 * time.Millisecond).FitView(48)
+```
+
+All of them do nothing until the canvas has been measured, and clamp the zoom to `MinZoom`/`MaxZoom`. The duration is carried by `Transition` rather than added to the method signatures, so existing code (including `FitView` stored as a `func(float32)` value) keeps compiling.
+
+A transition eases in and out, interpolating the graph point at the canvas center linearly and the zoom logarithmically, and ends exactly on the target. It rebuilds the view and calls `OnViewportChange` on every step, and asks for frames only while it runs. It starts on the first frame after the call. It is cancelled by a user pan or zoom (pressing on empty canvas, scroll, pinch, Ctrl+scroll), minimap input, auto-pan, `ZoomBy`, another viewport call, or a direct write to `Viewport`.
+
+**Translate extent.** `Editor.TranslateExtent` (a `ui.Rect` in graph coordinates; zero width or height = no limit) keeps the visible area inside the rectangle. It applies to every change the editor makes: drag pan, scroll, zoom, minimap, auto-pan, the calls above and each animation step, and again when the canvas size or the extent changes. On an axis where the visible area is larger than the extent, the extent is centered. It does not limit zoom (use `MinZoom`), and a value you write to `Viewport` yourself is left alone until the next of those changes.
+
+## Node toolbar
+
+```go
+editor.NodeToolbar = func(c *ui.Context, n *mygoflow.Node) {
+    if ui.Button(c, "Delete").Clicked() {
+        editor.DeleteSelection()
+    }
+}
+editor.NodeToolbarPosition = mygoflow.ToolbarTop // ToolbarBottom, ToolbarLeft, ToolbarRight
+editor.NodeToolbarOffset = 8                     // gap to the node, screen px
+```
+
+Shown beside the node when exactly one node is selected. Its widgets keep a constant screen size and follow pan, zoom and dragging. They are laid out in a row. Pressing, dragging or scrolling on the toolbar never reaches the canvas, nodes or edges beneath.
 
 ## Changes and history
 
