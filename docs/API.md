@@ -89,6 +89,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | Field | Meaning |
 |---|---|
 | `Content func(c, n)` | Renders the body of a node. Any `ui` widget works. |
+| `EdgeContent func(c, edge)`, `HasEdgeContent func(edge) bool` | Widgets on edges (see "Edge widgets"). |
 | `History *History` | Enables undo/redo shortcuts. |
 | `CanConnect` | Connection validator. |
 | `InitEdge func(*Edge)` | Sets defaults (label, arrow) on new connections. |
@@ -150,6 +151,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
 - Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
+- Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
@@ -255,6 +257,25 @@ Set `Node.Resizable`, or `Editor.NodesResizable` for all nodes. A selected node 
 **Dashes.** `Edge.Dash = {dash, gap}` in screen pixels (`DashDashed`, `DashDotted` are presets). **The pattern is constant on screen: it does not scale with zoom** (lengths are divided by the zoom before they reach `Path.Dash`, which works in path units). Dashes use butt caps and follow every path type, including rounded corners and self-loops.
 
 **Animation.** `Edge.Animated` flows the dash pattern from the source toward the target at `Editor.AnimationSpeed` screen px/second (default 40; an animated edge without a `Dash` uses `{6, 4}`). It is driven by the frame clock (`Painter.Now`) and requests repaint-only frames with `Painter.AnimationFrameRate(Editor.AnimationFPS)` (default 30) **only while an animated edge is actually drawn**: culled (off-screen) animated edges and graphs without animated edges ask for no frames, so an idle window uses no CPU. In tests, `ui.Tester.Advance` moves the clock and `FramePending` shows whether a frame is requested.
+
+## Edge widgets
+
+`EdgeContent` mounts any widgets at the arc-length midpoint of an edge, for example a delete button or an insert-node "+". `HasEdgeContent` says which edges get one (nil means all of them); the others keep the text pill.
+
+```go
+editor.HasEdgeContent = func(e *mygoflow.Edge) bool { return editor.Selection().HasEdge(e.ID) }
+editor.EdgeContent = func(c *ui.Context, e *mygoflow.Edge) {
+    if ui.Button(c, "×").Clicked() {
+        editor.RemoveEdge(e.ID)
+    }
+}
+```
+
+- An edge with a widget draws **no text pill**, even if it has a `Label`; render `e.Label` in your widget if you want it.
+- The widget is centered on the midpoint and keeps its screen size at every zoom, like the pill. It follows pan, zoom and node drags, and draws above edges and below nodes (a node covering the midpoint covers the widget). Exception: when either endpoint is a child node, the widget draws above nodes, so the parent group does not block it.
+- It is not built when off screen, when the zoom is below `EdgeLabelMinZoom`, or while its edge is being reconnected. Widget state is keyed by the edge ID.
+- Inner widgets (buttons and so on) get their clicks without panning the canvas or changing the selection. Clicking a non-interactive part acts like clicking the edge: it selects on release (the pill selects on press), and fires `OnEdgeClick`, `OnEdgeDoubleClick` or, on right click, `OnEdgeContextMenu`. Wheel and pinch over a widget pan and zoom the canvas, so a scroll container inside a widget does not scroll.
+- The callback may add or remove edges. To make your own change (such as inserting a node) undoable, apply a `ChangeBatch` with `ApplyChange` and `History.Push` it.
 
 ## Automatic side selection and self-references
 

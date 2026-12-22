@@ -288,7 +288,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 			if e.strokeEdge(p, ed, rt, col, e.sel.HasEdge(ed.ID), r) {
 				animated = true
 			}
-			if ed.Label != "" {
+			if ed.Label != "" && !e.hasEdgeContent(ed) {
 				labeled = append(labeled, labelItem{ed, rt.q, col})
 			}
 		}
