@@ -65,6 +65,9 @@ type Node struct {
 	// MinWidth、MinHeight 是縮放下限，0 = Editor.ResizeMinWidth/ResizeMinHeight。
 	Resizable           bool
 	MinWidth, MinHeight float32
+	// Group 標記此節點是群組：可接收拖放的節點（Editor.DragToGroup）、自動包住子節點（Editor.AutoFitGroups），
+	// 也能以 Ungroup 解散。沒有子節點時也以群組外觀繪製。見 grouping.go。
+	Group bool
 	// 互動限制（零值 = 全部允許）。NoDrag：不能拖曳（父節點移動時仍跟著走）；NoSelect：點擊與框選不會選取它
 	// （仍可拖曳；程式化選取不受限）；NoDelete：DeleteSelection 不會刪除它。
 	NoDrag, NoSelect, NoDelete bool

@@ -51,6 +51,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - Ports anchored to rows of your content, with automatic left/right side selection
 - Clean default node cards (dark and light styles), a `NodeStyle` for per-editor and per-node styling, and custom node types (`Editor.NodeTypes`) where you draw the whole card
 - Sub flows: child nodes with parent-relative positions, nesting, `ExtentParent`, delete and undo of whole groups
+- Dynamic groups (opt-in): drag nodes into and out of a group, auto-fit a group to its children, group the selection and ungroup
 - Node resizing with corner and edge handles, minimum size, undo/redo
 - A global node extent, and per-node `NoDrag` / `NoSelect` / `NoDelete`
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete

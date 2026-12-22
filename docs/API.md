@@ -42,6 +42,7 @@ type Node struct {
     Data   any     // yours
     ParentID ID     // non-empty: a child node; X, Y are relative to the parent's top-left
     Extent   Extent // ExtentNone (default) or ExtentParent: keep inside the parent
+    Group  bool     // a group: drop target, auto-fit and ungroup, see "Dynamic groups"
     Resizable bool  // show resize handles when selected (or Editor.NodesResizable)
     MinWidth, MinHeight float32 // resize lower bound; 0 = Editor.ResizeMinWidth/Height
     NoDrag, NoSelect, NoDelete bool // interaction limits; zero = allowed
@@ -96,6 +97,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `PortSnap`, `HitTolerance` | Connection snap radius and edge hit tolerance, in screen px. |
 | `DisableCull`, `DisableGrid` | Turn off viewport culling / background grid. |
 | `NodesResizable`, `ResizeMinWidth`, `ResizeMinHeight` | Resizing for every node (off) and the default lower bound (80 × 40), see "Resizing". |
+| `DragToGroup`, `AutoFitGroups`, `AutoShrinkGroups`, `GroupPadding` | Dynamic groups (all off; padding 20), see "Dynamic groups". |
 | `NodeExtent` | Rectangle in graph coordinates that dragged and resized nodes stay inside; zero = none. |
 | `GroupOpacity` | Alpha multiplier of the background of a node that has children (0.35), see "Sub flows". |
 | `ElevateNodesOnSelect`, `ElevateEdgesOnSelect` | Render selected nodes / edges on top of unselected ones. |
@@ -148,7 +150,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
-- Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
+- Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches), `GroupSelection(group)`, `Ungroup(ids...)`
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
@@ -215,11 +217,44 @@ Clicking on a node's body focuses the node (so Delete works) without stealing fo
 A node with `ParentID` is a child of that node: its `X`, `Y` are relative to the parent's top-left corner, and nesting works to any depth. Use `Graph.NodePosition(n)` for the absolute position. A `ParentID` that names no node, or one that would make a cycle (the node is its own ancestor), is ignored: that node is treated as a root, so `X`, `Y` are graph coordinates.
 
 - **Order.** A parent is always drawn below its descendants, whatever the order of `Graph.Nodes`. With `ElevateNodesOnSelect`, a subtree that contains a selected node is raised among its siblings.
-- **Look.** A node that has children is a group: its background alpha is multiplied by `Editor.GroupOpacity` (0.35) and it casts no shadow, so edges between its children show through (edges are drawn beneath nodes). Raising `GroupOpacity` to 1, opaque widgets in the group's own content, or an opaque interior drawn by a custom renderer hide them. Edges under a group's body can be clicked. A group does not grow to fit its children, so give it a fixed `W` and `H`.
+- **Look.** A node that has children, or has `Group` set, is drawn as a group: its background alpha is multiplied by `Editor.GroupOpacity` (0.35) and it casts no shadow, so edges between its children show through (edges are drawn beneath nodes). Raising `GroupOpacity` to 1, opaque widgets in the group's own content, or an opaque interior drawn by a custom renderer hide them. Edges under a group's body can be clicked. A node does not grow to fit its children unless it has `Group` set and `AutoFitGroups` is on (see "Dynamic groups"), so otherwise give it a fixed `W` and `H`.
 - **Dragging.** Moving a parent moves its children by construction. When a parent and its descendant are both selected, only the parent is moved, and only it appears in the drag callbacks and the `ChangeMove`. `SnapGrid` snaps the node's own (relative) coordinates.
 - **Extent.** `Extent: ExtentParent` keeps a child inside its parent's rectangle while it is dragged or resized. Positions you set yourself are not corrected.
 - **Deleting** a parent also deletes its descendants and their edges, as one undoable change.
 - `Editor.SetParent(id, parent)` moves a node to another parent without moving it on screen. It returns false for an unknown node, a cycle, or no change.
+
+## Dynamic groups
+
+Only nodes with `Node.Group` set take part: other nodes, including parents of a sub flow, never attract dropped nodes and are never resized automatically. Everything here is off by default (except the two methods, which you call yourself) and disabled when `ReadOnly`.
+
+```go
+editor.DragToGroup = true      // drop into a group to attach, drag out to detach
+editor.AutoFitGroups = true    // groups grow to contain their children
+editor.AutoShrinkGroups = true // ...and shrink back (needs AutoFitGroups)
+editor.GroupPadding = 20       // graph units; the header height is added at the top
+
+id, ok := editor.GroupSelection(nil)                             // wrap the selection in a new group
+id, ok = editor.GroupSelection(&mygoflow.Node{Title: "Stage 1"}) // ...or describe the group yourself
+ok = editor.Ungroup()                                            // the selected groups; or Ungroup(id, ...)
+```
+
+**Drag into and out of groups** (`DragToGroup`).
+- When a drag is released, each moved node joins the group that contains its **center** (not the pointer). With nested groups the innermost (deepest) wins; among equals, the one drawn on top. No group there means the node becomes a root node. It does not move on screen.
+- A node is never put into itself, its descendants or anything else being dragged. With several nodes selected, only the top-level ones are considered, each on its own center.
+- The children of a parent that is not a group are left where they are, and so is a child with `Extent: ExtentParent`: it cannot leave its parent. A root node with `ExtentParent` can join a group and is confined to it from then on.
+- The group a node would join is highlighted while you drag (`Style.Selection`, or the node's `NodeStyle.Selected`).
+
+**Auto-fit** (`AutoFitGroups`).
+- Runs when a user action is committed, not while dragging: after a node drag, a resize, `DeleteSelection`, `SetParent`, `GroupSelection` and `Ungroup`. Nested groups are fitted from the inside out.
+- A group contains its direct children plus `GroupPadding`, with the header height added at the top. A group that expands up or left moves its origin, and the relative positions of its children are compensated so nothing moves on screen.
+- Without `AutoShrinkGroups` a group only grows. With it, the group fits tightly, but not below `Node.MinWidth`/`MinHeight` (or `ResizeMinWidth`/`Height`). A group with no children is left alone.
+- An axis whose length changes gets a fixed `W`/`H`; an unchanged auto-sized axis stays 0. Auto-sized nodes count with their measured size.
+- Growth stops at `NodeExtent`, and at the parent's rectangle for an `ExtentParent` group whose parent is not itself a group.
+- Resizing a group by hand is not overridden: only its ancestors are fitted. The group itself is fitted again the next time one of its children changes.
+
+**Grouping methods.** `GroupSelection` wraps the top-level selected nodes in a new group under their nearest common ancestor, selects it, and inserts it before them in `Graph.Nodes`. An `ExtentParent` node that would have to leave its parent is skipped. `Ungroup` moves the children up to the group's parent, removes the group and its edges (`OnEdgeRemoved`, `OnNodeRemoved`) and selects the released children. `NoDelete` groups are skipped. Neither moves a node on screen.
+
+**Undo.** The move, any re-parenting and any group resizing of one action are a single history entry (a `ChangeBatch` when there is more than one change). Escape cancels a node drag when `DragToGroup` or `AutoFitGroups` is on; a cancelled drag changes nothing.
 
 ## Resizing
 
@@ -307,6 +342,8 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - Edge labels are single-line, cannot be edited in place (use `SetEdgeLabel`), and overlapping labels are not separated. CJK/RTL text has not been tested.
 - Only one reconnect handle is shown at a time (single selected edge).
 - Orthogonal routing only considers the two end nodes: step and smooth-step paths can cross other nodes in between, and the S layout assumes left/right ports (there are no top/bottom ports).
+- Auto-fit does not react to content changes or to changes you make to the graph yourself; it runs with the user actions listed in "Dynamic groups". An auto-sized node that has never been drawn (culled off screen) counts with the default size. `OnNodeResize` does not fire for auto-fit; use `OnChange`.
+- Groups have no keyboard shortcut for grouping or ungrouping.
 - The tip of a marker or arrow can only attach where the path is longer than the marker; very short edges draw none.
 - There is no port type system; use `CanConnect`.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
