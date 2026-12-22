@@ -363,3 +363,21 @@ func TestSharedClipboard(t *testing.T) {
 		t.Error("清空後不應貼上")
 	}
 }
+
+// 用 Delete 刪掉有焦點的節點後，不必先點畫布就能復原與貼上。
+func TestUndoRightAfterDeleteKey(t *testing.T) {
+	h := newHarness(t)
+	h.ed.History = &History{}
+	h.tt.Frame()
+	h.tt.ClickAt(h.header("a"))
+	h.tt.Key(0, ui.KeyDelete)
+	h.tt.Frame()
+	if h.g.Node("a") != nil {
+		t.Fatal("Delete 沒有刪掉節點")
+	}
+	h.tt.Key(ui.Cmd, ui.KeyZ)
+	h.tt.Frame()
+	if h.g.Node("a") == nil {
+		t.Error("Delete 後 Ctrl+Z 沒有作用")
+	}
+}
