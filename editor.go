@@ -76,6 +76,19 @@ type Editor struct {
 	AutoPanMargin     float32 // 觸發自動平移的邊緣距離（螢幕 px），預設 30
 	AutoPanSpeed      float32 // 每次移動的最大平移量（螢幕 px），預設 12
 
+	// GroupOpacity 是有子節點的節點底色不透明度（乘上原本的 alpha），預設 0.35，讓子節點之間的邊看得見。
+	GroupOpacity float32
+
+	// 縮放：NodesResizable 讓所有節點可縮放（或逐一設 Node.Resizable）；ReadOnly 時停用。
+	// ResizeMinWidth/Height 是預設下限（圖單位，預設 80 / 40）。
+	NodesResizable                  bool
+	ResizeMinWidth, ResizeMinHeight float32
+	OnNodeResize                    func(n *Node) // 縮放中尺寸或位置改變時
+	OnNodeResizeStop                func(n *Node) // 縮放提交後（有改變且未取消）
+
+	// NodeExtent 是拖曳與縮放節點時不可超出的範圍（圖座標）；W 或 H <= 0（零值）= 不限制。
+	NodeExtent ui.Rect
+
 	// History 非 nil 時，Editor 自動記錄使用者操作並處理 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z。
 	// 邊標籤：固定「螢幕」字級 EdgeLabelSize（不隨 zoom 縮放，任何縮放下都可讀；pill 與點擊範圍亦為螢幕大小），
 	// zoom 低於 EdgeLabelMinZoom 時隱藏以免擁擠。箭頭 ArrowSize 為圖單位，隨 zoom 縮放（與節點、邊同比例）。
@@ -133,6 +146,7 @@ type Editor struct {
 		origin    map[ID][2]float32
 		grabX     float32
 		grabY     float32
+		anchor    ID // 吸附格點所依據的移動中節點（primary 或其被選取的最上層祖先）
 		collapse  ID // 放開時若沒移動，把多選收斂成此節點
 	}
 	conn struct {
@@ -159,7 +173,12 @@ type Editor struct {
 		size [2]int
 		dots bool
 	}
+	rz         resizeState
+	idx        map[ID]int  // lookup 的節點索引
+	missing    map[ID]bool // 本幀查不到的 ID
+	groups     map[ID]bool // 有子節點的節點（最近一次 drawOrder）
 	applying   bool
+	skipped    ID // 本次按下因壓在群組內的邊上而略過選取的節點
 	labelRects map[ID]ui.Rect       // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
 	sideChoice map[sideKey]PortSide // SideBoth 埠每條邊上一次選的側（遲滯用）
 	used       map[useKey]bool      // 本幀被邊使用的埠側
@@ -189,6 +208,9 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.labelRects = map[ID]ui.Rect{}
 	e.pos = map[ID][2]float32{}
 	e.meas = map[ID][2]float32{}
+	e.GroupOpacity = 0.35
+	e.ResizeMinWidth, e.ResizeMinHeight = 80, 40
+	e.idx, e.missing, e.groups = map[ID]int{}, map[ID]bool{}, map[ID]bool{}
 	return e
 }
 
@@ -317,7 +339,8 @@ func (e *Editor) NodesBounds(ids []ID) (x, y, w, h float32, ok bool) {
 			continue
 		}
 		nw, nh := e.NodeSize(n)
-		x0, y0, x1, y1 = min(x0, n.X), min(y0, n.Y), max(x1, n.X+nw), max(y1, n.Y+nh)
+		nx, ny := e.abs(n)
+		x0, y0, x1, y1 = min(x0, nx), min(y0, ny), max(x1, nx+nw), max(y1, ny+nh)
 		ok = true
 	}
 	if !ok {
@@ -332,7 +355,8 @@ func (e *Editor) graphBounds() (x0, y0, x1, y1 float32) {
 	x1, y1 = -x0, -y0
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
-		x0, y0, x1, y1 = min(x0, n.X), min(y0, n.Y), max(x1, n.X+w), max(y1, n.Y+h)
+		x, y := e.abs(n)
+		x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x+w), max(y1, y+h)
 	}
 	return
 }
@@ -379,30 +403,16 @@ func (e *Editor) View(c *ui.Context) {
 		world.DrawOver(e.drawHandles)
 		world.Children(func() {
 			e.built = 0
+			clear(e.missing)
 			e.markUsed() // 先算出每條邊用的埠側（SideBoth 埠據此決定畫哪一側的圓點）
-			buildNode := func(n *Node) {
+			for _, n := range e.drawOrder() {
 				w, h := e.NodeSize(n)
-				if !e.DisableCull && !e.visible(n.X, n.Y, n.X+w, n.Y+h, 50) {
-					return
+				x, y := e.abs(n)
+				if !e.DisableCull && !e.visible(x, y, x+w, y+h, 50) {
+					continue
 				}
 				e.built++
 				e.nodeView(c, n)
-			}
-			if e.ElevateNodesOnSelect {
-				for _, n := range e.Graph.Nodes {
-					if !e.sel.HasNode(n.ID) {
-						buildNode(n)
-					}
-				}
-				for _, n := range e.Graph.Nodes {
-					if e.sel.HasNode(n.ID) {
-						buildNode(n)
-					}
-				}
-			} else {
-				for _, n := range e.Graph.Nodes {
-					buildNode(n)
-				}
 			}
 		})
 		if e.Minimap && e.size[0] > 0 {

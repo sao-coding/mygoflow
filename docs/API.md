@@ -40,6 +40,11 @@ type Node struct {
     Type   string  // selects a custom renderer from Editor.NodeTypes; empty = built-in card
     Style  *NodeStyle // per-node override of Editor.NodeStyle (only the fields you set)
     Data   any     // yours
+    ParentID ID     // non-empty: a child node; X, Y are relative to the parent's top-left
+    Extent   Extent // ExtentNone (default) or ExtentParent: keep inside the parent
+    Resizable bool  // show resize handles when selected (or Editor.NodesResizable)
+    MinWidth, MinHeight float32 // resize lower bound; 0 = Editor.ResizeMinWidth/Height
+    NoDrag, NoSelect, NoDelete bool // interaction limits; zero = allowed
 }
 
 type Edge struct {
@@ -69,7 +74,7 @@ type Selection struct {
 }
 ```
 
-`Graph` methods: `Node(id)`, `Edge(id)`, `AddNode(*Node)`, `AddEdge(*Edge)`, `NextEdgeID()`, `Apply(Change)`, `Incomers(id)`, `Outgoers(id)`, `ConnectedEdges(ids)`.
+`Graph` methods: `Node(id)`, `Edge(id)`, `AddNode(*Node)`, `AddEdge(*Edge)`, `NextEdgeID()`, `Apply(Change)`, `Incomers(id)`, `Outgoers(id)`, `ConnectedEdges(ids)`, `NodePosition(n)` (absolute graph position).
 
 ## Editor
 
@@ -90,6 +95,9 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `SnapGrid` | Snap node positions to this many graph units; 0 = off. |
 | `PortSnap`, `HitTolerance` | Connection snap radius and edge hit tolerance, in screen px. |
 | `DisableCull`, `DisableGrid` | Turn off viewport culling / background grid. |
+| `NodesResizable`, `ResizeMinWidth`, `ResizeMinHeight` | Resizing for every node (off) and the default lower bound (80 × 40), see "Resizing". |
+| `NodeExtent` | Rectangle in graph coordinates that dragged and resized nodes stay inside; zero = none. |
+| `GroupOpacity` | Alpha multiplier of the background of a node that has children (0.35), see "Sub flows". |
 | `ElevateNodesOnSelect`, `ElevateEdgesOnSelect` | Render selected nodes / edges on top of unselected ones. |
 | `AutoPanOnNodeDrag`, `AutoPanOnConnect` | Auto-pan the viewport when dragging a node or connection near canvas edges (`AutoPanMargin` default 30px, `AutoPanSpeed` default 12px). |
 
@@ -121,6 +129,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 |---|---|
 | `OnNodeMoved` | On every drag step |
 | `OnNodeDragStart`, `OnNodeDragStop` | When a node drag starts moving / finishes (not fired on plain click or cancel) |
+| `OnNodeResize`, `OnNodeResizeStop` | While a resize changes the node / after it is committed (not on cancel) |
 | `OnNodeClick`, `OnNodeDoubleClick`, `OnNodeContextMenu` | Left click, double-click, or right-click (`gx, gy`) on a node |
 | `OnEdgeClick`, `OnEdgeDoubleClick`, `OnEdgeContextMenu` | Left click, double-click, or right-click (`gx, gy`) on an edge or its label |
 | `OnPaneContextMenu` | Right-click (`gx, gy`) on empty canvas space |
@@ -139,6 +148,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
+- Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
@@ -159,7 +169,9 @@ type Change struct {
 func (c Change) Inverse() Change
 ```
 
-`Kind` is one of `ChangeMove`, `AddEdge`, `RemoveEdge`, `AddNode`, `RemoveNode`, `Reconnect`, `ChangeEditEdge`, `Batch`.
+`Kind` is one of `ChangeMove`, `AddEdge`, `RemoveEdge`, `AddNode`, `RemoveNode`, `Reconnect`, `ChangeEditEdge`, `Batch`, `Reparent` (field `Parent`; used by `SetParent`), `ChangeResize` (field `Resize`: `ID` and `From`/`To` as `{X, Y, W, H}`, where 0 means auto; `Moves` holds the children shifted with it).
+
+`ChangeMove` stores each node's own `X`, `Y` (relative to its parent for a child node).
 
 Deleting a selection is committed as a single `Batch` (edges first, then nodes). Each removal records its original index, so undo restores the original order. `Change.Edge` is a full snapshot, so undoing an edge deletion keeps its label, arrow and color.
 
@@ -197,6 +209,39 @@ Clicking on a node's body focuses the node (so Delete works) without stealing fo
 - Arrowheads are filled triangles that scale with zoom. The tip touches the port edge and the stroke ends at the arrow base. Curves too short to fit an arrow draw without one. Arrowheads do not affect hit testing.
 
 **Minimap.** The mapped world is the bounding box of the nodes only, so panning does not rescale it. Nodes that have never been drawn use the default size until they are first measured.
+
+## Sub flows
+
+A node with `ParentID` is a child of that node: its `X`, `Y` are relative to the parent's top-left corner, and nesting works to any depth. Use `Graph.NodePosition(n)` for the absolute position. A `ParentID` that names no node, or one that would make a cycle (the node is its own ancestor), is ignored: that node is treated as a root, so `X`, `Y` are graph coordinates.
+
+- **Order.** A parent is always drawn below its descendants, whatever the order of `Graph.Nodes`. With `ElevateNodesOnSelect`, a subtree that contains a selected node is raised among its siblings.
+- **Look.** A node that has children is a group: its background alpha is multiplied by `Editor.GroupOpacity` (0.35) and it casts no shadow, so edges between its children show through (edges are drawn beneath nodes). Raising `GroupOpacity` to 1, opaque widgets in the group's own content, or an opaque interior drawn by a custom renderer hide them. Edges under a group's body can be clicked. A group does not grow to fit its children, so give it a fixed `W` and `H`.
+- **Dragging.** Moving a parent moves its children by construction. When a parent and its descendant are both selected, only the parent is moved, and only it appears in the drag callbacks and the `ChangeMove`. `SnapGrid` snaps the node's own (relative) coordinates.
+- **Extent.** `Extent: ExtentParent` keeps a child inside its parent's rectangle while it is dragged or resized. Positions you set yourself are not corrected.
+- **Deleting** a parent also deletes its descendants and their edges, as one undoable change.
+- `Editor.SetParent(id, parent)` moves a node to another parent without moving it on screen. It returns false for an unknown node, a cycle, or no change.
+
+## Resizing
+
+Set `Node.Resizable`, or `Editor.NodesResizable` for all nodes. A selected node then has four corner handles and draggable edges, sized in screen pixels, with resize cursors. There are none when `ReadOnly`. Where a port and a handle overlap, the port wins.
+
+- Dragging the left or top side moves `X`/`Y`, so the opposite side stays fixed, also at the minimum size.
+- Only the dragged axis becomes fixed: an auto-sized axis (`W`/`H` = 0) that you did not drag stays auto, and undo returns a dragged one to auto.
+- `SnapGrid` snaps the dragged side, and `ExtentParent` keeps it inside the parent.
+- Resizing a parent from the left or top keeps its children where they are on screen (their relative positions are changed in the same `ChangeResize`). A parent cannot be shrunk past a child with `ExtentParent`.
+- A drag the system cancels restores the node.
+
+## Limiting interaction
+
+**Node extent.** `Editor.NodeExtent` (a `ui.Rect` in graph coordinates; unused while `W` or `H` is 0) clamps dragging and resizing, using absolute positions for child nodes. A node larger than the rectangle aligns to its top-left. Only the node being moved is checked, not the children that travel with it, and positions you set yourself are not corrected.
+
+**Per-node flags.** All default to false, which allows the action.
+
+| Flag | Effect |
+|---|---|
+| `NoDrag` | The node cannot be dragged, and pressing it moves nothing, not even the rest of the selection. It is left out of group drags. A child still travels with a moving parent. Resizing is not affected. |
+| `NoSelect` | Clicking it leaves the selection unchanged and box select skips it. It can still be dragged (alone, when unselected). `SelectNode` and `SelectNodes` still work. |
+| `NoDelete` | `DeleteSelection` keeps it, together with its edges, except edges that are selected or whose other end is deleted. If its parent is deleted it survives with its whole subtree (apart from nodes in it that are selected themselves), re-parented to the nearest surviving ancestor at the same place on screen, in the same undoable change. |
 
 ## Edge paths, markers, dashes and animation
 

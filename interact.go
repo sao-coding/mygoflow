@@ -21,6 +21,8 @@ func (e *Editor) notify(c Change, record bool) {
 // 用於 redo/undo、或把外部來源（協作、腳本）的變更套進來。互動用的 On* 回呼不會觸發。
 func (e *Editor) ApplyChange(c Change) {
 	e.Graph.Apply(c)
+	clear(e.missing)
+	e.remeasure(c)
 	e.pruneSelection()
 	e.notify(c, false)
 }
@@ -98,16 +100,32 @@ func (e *Editor) DeleteSelection() bool {
 			rmEdge(ed)
 		}
 	}
-	for _, id := range e.sel.Nodes {
-		n := g.Node(id)
-		if n == nil {
-			continue
-		}
-		for _, ed := range append([]*Edge(nil), g.Edges...) {
-			if ed.From.Node == n.ID || ed.To.Node == n.ID {
-				rmEdge(ed)
+	// 要刪的節點 = 選取的節點 + 它們的子孫（NoDelete 除外）。
+	doomed := e.doomedNodes(e.sel.Nodes)
+	// 父節點要被刪、自己留下的節點：改掛到最近的存活祖先（絕對位置不變）。須在移除任何節點前做。
+	for _, n := range g.Nodes {
+		if p := e.parentOf(n); p != nil && !doomed[n.ID] && doomed[p.ID] {
+			for p != nil && doomed[p.ID] {
+				p = e.parentOf(p)
 			}
+			c := e.reparent(n, p)
+			g.Apply(c)
+			batch = append(batch, c)
 		}
+	}
+	// 依 Graph.Nodes 順序由後往前刪。
+	var nodes []*Node
+	for i := len(g.Nodes) - 1; i >= 0; i-- {
+		if doomed[g.Nodes[i].ID] {
+			nodes = append(nodes, g.Nodes[i])
+		}
+	}
+	for _, ed := range append([]*Edge(nil), g.Edges...) {
+		if doomed[ed.From.Node] || doomed[ed.To.Node] {
+			rmEdge(ed)
+		}
+	}
+	for _, n := range nodes {
 		idx := 0
 		for i, x := range g.Nodes {
 			if x == n {
@@ -123,7 +141,7 @@ func (e *Editor) DeleteSelection() bool {
 			e.OnNodeRemoved(n)
 		}
 	}
-	e.setSel(Selection{})
+	e.pruneSelection() // 受保護的節點仍保持選取
 	switch len(batch) {
 	case 0:
 		return false
@@ -159,22 +177,20 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 	d := &e.drag
 	switch ev.Kind {
 	case ui.InputPointerDown:
+		if e.skipped == n.ID { // 群組的拖曳把手下剛好有邊：按的是把手，補做選取（右鍵選單亦然）
+			e.skipped = ""
+			e.pressNode(n, ev)
+		}
 		if ev.Button != 0 {
 			return false
 		}
-		if !e.sel.HasNode(n.ID) { // 例如 Shift 點擊把它取消選取：不拖曳
+		if !e.sel.HasNode(n.ID) && !n.NoSelect { // 例如 Shift 點擊把它取消選取：不拖曳
 			return true
 		}
 		d.on, d.moved, d.primary = true, false, n.ID
-		d.origin = map[ID][2]float32{}
-		for _, id := range e.sel.Nodes {
-			if m := e.Graph.Node(id); m != nil {
-				d.origin[id] = [2]float32{m.X, m.Y}
-			}
-		}
-		d.grabX, d.grabY = gx-n.X, gy-n.Y
+		e.beginDrag(n, gx, gy)
 		d.collapse = ""
-		if len(e.sel.Nodes) > 1 && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
+		if len(e.sel.Nodes) > 1 && !n.NoSelect && ev.Mods&(ui.Shift|ui.Ctrl) == 0 {
 			d.collapse = n.ID
 		}
 		return true
@@ -182,11 +198,14 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		if !d.on || d.primary != n.ID {
 			return true
 		}
+		org, ok := d.origin[d.anchor]
+		if !ok {
+			return true
+		}
 		nx, ny := gx-d.grabX, gy-d.grabY
 		if s := e.SnapGrid; s > 0 {
 			nx, ny = float32(math.Round(float64(nx/s)))*s, float32(math.Round(float64(ny/s)))*s
 		}
-		org := d.origin[n.ID]
 		dx, dy := nx-org[0], ny-org[1]
 		if dx == 0 && dy == 0 && !d.moved {
 			return true
@@ -199,7 +218,7 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		}
 		for id, o := range d.origin {
 			if m := e.Graph.Node(id); m != nil {
-				m.X, m.Y = o[0]+dx, o[1]+dy
+				m.X, m.Y = e.clampMove(m, o[0]+dx, o[1]+dy)
 				if e.OnNodeMoved != nil {
 					e.OnNodeMoved(m)
 				}
@@ -240,6 +259,42 @@ func (e *Editor) headerInput(n *Node, ev ui.InputEvent) bool {
 		return true
 	}
 	return e.forward(ev, gx, gy)
+}
+
+// beginDrag 決定實際要移動的節點：選取中的節點，扣掉祖先也在選取中的（子節點座標是相對的，會跟著父節點走）。
+// d.grabX/Y 是游標相對於錨點節點（相對）座標的偏移，錨點的位移即整組的位移。
+func (e *Editor) beginDrag(n *Node, gx, gy float32) {
+	d := &e.drag
+	d.origin = map[ID][2]float32{}
+	// 不能選取而未選取的節點：只拖曳自己。按在 NoDrag 節點上：什麼都不動。
+	ids := e.sel.Nodes
+	if !e.sel.HasNode(n.ID) {
+		ids = []ID{n.ID}
+	}
+	selected := map[ID]bool{}
+	for _, id := range ids {
+		if m := e.lookup(id); m != nil && !m.NoDrag && !n.NoDrag {
+			selected[id] = true
+		}
+	}
+	anchor := n
+	for id := range selected {
+		m := e.lookup(id)
+		covered := false
+		for _, a := range ancestry(m, e.lookup)[1:] {
+			covered = covered || selected[a.ID]
+		}
+		if !covered {
+			d.origin[id] = [2]float32{m.X, m.Y}
+		}
+	}
+	for _, a := range ancestry(n, e.lookup) { // 由近到遠，最後留下最上層的
+		if _, ok := d.origin[a.ID]; ok {
+			anchor = a
+		}
+	}
+	d.anchor = anchor.ID
+	d.grabX, d.grabY = gx-anchor.X, gy-anchor.Y
 }
 
 func (e *Editor) draggedNodes() []*Node {
@@ -410,13 +465,19 @@ func (e *Editor) finishConnect() {
 
 func (e *Editor) overNode(gx, gy float32) bool {
 	m := e.PortRadius
+	group := false
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
-		if gx >= n.X-m && gx <= n.X+w+m && gy >= n.Y && gy <= n.Y+h {
-			return true
+		x, y := e.abs(n)
+		if gx >= x-m && gx <= x+w+m && gy >= y && gy <= y+h {
+			if !e.groups[n.ID] {
+				return true
+			}
+			group = true
 		}
 	}
-	return false
+	// 只壓在群組本體上時，底下的邊仍可點選。
+	return group && e.edgeUnder(e.GraphToScreen(gx, gy)) == nil
 }
 
 // hitEdge 回傳圖座標 (gx,gy) 命中的邊（取最近者）。容忍度 = HitTolerance 螢幕 px，
@@ -454,7 +515,8 @@ func (e *Editor) boxSelect() {
 	}
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
-		if n.X+w >= gx0 && n.X <= gx1 && n.Y+h >= gy0 && n.Y <= gy1 && !has(s.Nodes, n.ID) {
+		x, y := e.abs(n)
+		if !n.NoSelect && x+w >= gx0 && x <= gx1 && y+h >= gy0 && y <= gy1 && !has(s.Nodes, n.ID) {
 			s.Nodes = append(s.Nodes, n.ID)
 		}
 	}

@@ -50,6 +50,9 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - 虚线与动画边、边标签、箭头与 ER 基数标记（一／多／零或一／零或多）、端口标签
 - 端口可固定在内容的某一行，并自动选左／右侧
 - 干净的默认节点卡片（深色／浅色）、`NodeStyle` 样式（编辑器与逐节点）、自定义节点类型（`Editor.NodeTypes`，整张卡片自己画）
+- 子流程：子节点以父节点为原点定位、支持嵌套、`ExtentParent` 限制范围、整组删除与撤销
+- 节点缩放：角落与边缘把手、最小尺寸、可 undo/redo
+- 全局节点范围限制，以及逐节点的 `NoDrag` / `NoSelect` / `NoDelete`
 - 多选（Shift/Ctrl 点击、框选）、群组拖拽、Delete 删除
 - 可逆的 `Change` 变更流（`OnChange`）和可选的 `History`（undo/redo）
 - 网格吸附、minimap、背景网格、视口裁剪（可处理数千节点）
