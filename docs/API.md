@@ -245,7 +245,7 @@ ok = editor.Ungroup()                                            // the selected
 - The group a node would join is highlighted while you drag (`Style.Selection`, or the node's `NodeStyle.Selected`).
 
 **Auto-fit** (`AutoFitGroups`).
-- Runs when a user action is committed, not while dragging: after a node drag, a resize, `DeleteSelection`, `SetParent`, `GroupSelection` and `Ungroup`. Nested groups are fitted from the inside out.
+- Runs when the editor commits an action, not while dragging: a node drag, a resize, `DeleteSelection`, `SetParent`, `GroupSelection`, `Ungroup`, and any other action that moves or adds child nodes. Nested groups are fitted from the inside out.
 - A group contains its direct children plus `GroupPadding`, with the header height added at the top. A group that expands up or left moves its origin, and the relative positions of its children are compensated so nothing moves on screen.
 - Without `AutoShrinkGroups` a group only grows. With it, the group fits tightly, but not below `Node.MinWidth`/`MinHeight` (or `ResizeMinWidth`/`Height`). A group with no children is left alone.
 - An axis whose length changes gets a fixed `W`/`H`; an unchanged auto-sized axis stays 0. Auto-sized nodes count with their measured size.

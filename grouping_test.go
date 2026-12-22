@@ -59,7 +59,7 @@ func (h *harness) wantParent(id, parent ID) {
 	}
 }
 
-func (h *harness) wantAbs(id ID, x, y float32) {
+func (h *harness) wantAbsPos(id ID, x, y float32) {
 	h.t.Helper()
 	gx, gy := h.g.NodePosition(h.g.Node(id))
 	if !near2(gx, x) || !near2(gy, y) {
@@ -98,7 +98,7 @@ func TestDragIntoAndOutOfGroup(t *testing.T) {
 		h.tt.Release(x, y)
 		h.tt.Frame()
 		h.wantParent("a", "g")
-		h.wantAbs("a", 370, 120)
+		h.wantAbsPos("a", 370, 120)
 		h.wantPos("a", 70, 70)
 		if h.ed.drag.targets != nil {
 			t.Error("放開後不應保留高亮")
@@ -129,7 +129,7 @@ func TestDropUsesNodeCenter(t *testing.T) {
 	h.wantParent("a", "")
 	h.dragBy("a", 20, 0) // 中心 x = 310
 	h.wantParent("a", "g")
-	h.wantAbs("a", 240, 100)
+	h.wantAbsPos("a", 240, 100)
 }
 
 // 預設關閉，一般節點（即使有子節點）也不會吸附。
@@ -162,7 +162,7 @@ func TestDropInnermostGroup(t *testing.T) {
 	h.tt.Release(x, y)
 	h.tt.Frame()
 	h.wantParent("a", "in")
-	h.wantAbs("a", 400, 130)
+	h.wantAbsPos("a", 400, 130)
 }
 
 func TestDropIntoSelfOrDescendant(t *testing.T) {
@@ -189,9 +189,9 @@ func TestDropMultiSelection(t *testing.T) {
 	h.wantParent("sub", "g")
 	h.wantParent("a", "g")
 	h.wantParent("k", "sub") // 祖先也被選取的節點跟著祖先走
-	h.wantAbs("sub", 520, 40)
-	h.wantAbs("k", 540, 90)
-	h.wantAbs("a", 520, 300)
+	h.wantAbsPos("sub", 520, 40)
+	h.wantAbsPos("k", 540, 90)
+	h.wantAbsPos("a", 520, 300)
 	h.undoRedo(before)
 }
 
@@ -234,8 +234,8 @@ func TestAutoFitGrow(t *testing.T) {
 		h.ed.DragToGroup, h.ed.AutoFitGroups = false, true
 		before := h.snapshot()
 		h.dragBy("a", -200, -150) // a 的絕對位置 (200,150)
-		h.wantAbs("a", 200, 150)
-		h.wantAbs("b", 340, 240)
+		h.wantAbsPos("a", 200, 150)
+		h.wantAbsPos("b", 340, 240)
 		h.wantRect("g", 180, 102, 420, 358) // 左 200-20，上 150-20-28
 		h.undoRedo(before)
 
@@ -243,7 +243,7 @@ func TestAutoFitGrow(t *testing.T) {
 		before = h.snapshot()
 		h.dragBy("a", 500, 300) // 向右下：原點不動
 		h.wantRect("g", 180, 102, 680, 478)
-		h.wantAbs("b", 340, 240)
+		h.wantAbsPos("b", 340, 240)
 		h.undoRedo(before)
 	}
 }
@@ -256,8 +256,8 @@ func TestAutoFitNestedAttach(t *testing.T) {
 	before := h.snapshot()
 	h.dragBy("a", 350, 0) // a 中心 (440,305) 在 in（280..560 x 90..350）內
 	h.wantParent("a", "in")
-	h.wantAbs("a", 370, 250)
-	h.wantAbs("k", 300, 140)
+	h.wantAbsPos("a", 370, 250)
+	h.wantAbsPos("k", 300, 140)
 	h.wantRect("in", 30, 50, 280, 290)   // 下緣：250+110+20 = 380
 	h.wantRect("out", 250, 40, 350, 360) // 下緣：380+20 = 400
 	h.undoRedo(before)
@@ -270,8 +270,8 @@ func TestAutoFitShrinkAndMinSize(t *testing.T) {
 	h.dragBy("a", -200, -200)
 	// 子節點範圍（舊座標）x 40..240、y 60..210。
 	h.wantRect("g", 120, 62, 240, 218)
-	h.wantAbs("a", 200, 150)
-	h.wantAbs("b", 140, 110)
+	h.wantAbsPos("a", 200, 150)
+	h.wantAbsPos("b", 140, 110)
 	h.undoRedo(before)
 
 	small := child("s", "g", 100, 100)
@@ -282,7 +282,7 @@ func TestAutoFitShrinkAndMinSize(t *testing.T) {
 	h.ed.DragToGroup, h.ed.AutoFitGroups, h.ed.AutoShrinkGroups = false, true, true
 	h.dragBy("s", 10, 0)
 	h.wantRect("g", 190, 102, 300, 200)
-	h.wantAbs("s", 210, 150)
+	h.wantAbsPos("s", 210, 150)
 }
 
 // 自動尺寸的群組與子節點用量測值；沒有改變的軸維持 0。
@@ -322,8 +322,8 @@ func TestAutoFitOnResizeDeleteAndSetParent(t *testing.T) {
 	if !h.ed.SetParent("free", "g") {
 		t.Fatal("SetParent")
 	}
-	h.wantAbs("free", 600, 50)
-	h.wantAbs("a", 120, 98)
+	h.wantAbsPos("free", 600, 50)
+	h.wantAbsPos("a", 120, 98)
 	if x, _, w, _, _ := h.ed.NodesBounds([]ID{"g"}); x != 100 || w != 660 {
 		t.Errorf("g 應撐大到包住 free: x=%v w=%v", x, w)
 	}
@@ -333,7 +333,7 @@ func TestAutoFitOnResizeDeleteAndSetParent(t *testing.T) {
 	before = h.snapshot()
 	h.ed.SelectNode("free")
 	h.ed.DeleteSelection()
-	h.wantAbs("a", 120, 98)
+	h.wantAbsPos("a", 120, 98)
 	if w := h.g.Node("g").W; w != 380 {
 		t.Errorf("刪除後應收縮: %v", w)
 	}
@@ -360,8 +360,8 @@ func TestGroupSelectionAndUngroup(t *testing.T) {
 	h.wantRect(id, 80, 52, 480, 278)
 	h.wantParent("a", id)
 	h.wantParent("b", id)
-	h.wantAbs("a", 150, 140)
-	h.wantAbs("b", 450, 240)
+	h.wantAbsPos("a", 150, 140)
+	h.wantAbsPos("b", 450, 240)
 	if s := h.nodeSel(); !slices.Equal(s, []ID{id}) {
 		t.Errorf("應選取新群組: %v", s)
 	}
@@ -387,8 +387,8 @@ func TestGroupSelectionAndUngroup(t *testing.T) {
 	h.tt.Frame()
 	h.wantParent("a", "p")
 	h.wantParent("b", "p")
-	h.wantAbs("a", 150, 140)
-	h.wantAbs("b", 450, 240)
+	h.wantAbsPos("a", 150, 140)
+	h.wantAbsPos("b", 450, 240)
 	if h.g.Node(id) != nil || len(h.g.Edges) != 1 {
 		t.Errorf("群組與它的邊應移除: edges=%d", len(h.g.Edges))
 	}
@@ -415,8 +415,8 @@ func TestGroupSelectionAcrossParents(t *testing.T) {
 	h.wantParent("a", "new")
 	h.wantParent("c", "new")
 	h.wantParent("x", "g1") // ExtentParent 不可離開父節點
-	h.wantAbs("a", 140, 140)
-	h.wantAbs("c", 500, 100)
+	h.wantAbsPos("a", 140, 140)
+	h.wantAbsPos("c", 500, 100)
 	h.ed.SelectNode("a")
 	if _, ok := h.ed.GroupSelection(&Node{ID: "c"}); ok {
 		t.Error("重複的 ID 應拒絕")
@@ -456,4 +456,34 @@ func TestAutoFitLimitsAndNoDelete(t *testing.T) {
 	h.tt.Frame()
 	h.dragBy("k", 450, 0)
 	h.wantRect("g", 20, 40, 340, 250) // 絕對右緣停在 400
+}
+
+// 任何經由 notify 提交的動作（移動、新增節點）都會撐大群組，並併成一筆 undo。
+func TestAutoFitCoversEveryCommittedChange(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		h := groupHarness(t, 1, grp("g", "", 100, 100, 200, 180), child("k", "g", 40, 50))
+		h.ed.AutoFitGroups = on
+		before := h.snapshot()
+		move := Change{Kind: ChangeMove, Moves: []Move{{"k", [2]float32{40, 50}, [2]float32{400, 50}}}}
+		h.g.Apply(move)
+		h.ed.notify(move, true)
+		w, _ := h.ed.NodeSize(h.g.Node("k"))
+		want := float32(200)
+		if on {
+			want = 400 + w + 20
+		}
+		if got := h.g.Node("g").W; !near2(got, want) {
+			t.Errorf("AutoFitGroups=%v：移動後群組寬 %v，應為 %v", on, got, want)
+		}
+		h.undoRedo(before)
+
+		h.ed.Undo()
+		add := Change{Kind: ChangeAddNode, Node: child("z", "g", 40, 400), Index: len(h.g.Nodes)}
+		h.g.Apply(add)
+		h.ed.notify(add, true)
+		if got := h.g.Node("g").H; (got > 400) != on {
+			t.Errorf("AutoFitGroups=%v：新增節點後群組高 %v", on, got)
+		}
+		h.undoRedo(before)
+	}
 }

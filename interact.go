@@ -9,6 +9,9 @@ import (
 // ---- 變更提交 / undo / redo ----
 
 func (e *Editor) notify(c Change, record bool) {
+	if record {
+		c = e.withAutoFit(c)
+	}
 	if record && e.History != nil && !e.applying {
 		e.History.Push(c)
 	}

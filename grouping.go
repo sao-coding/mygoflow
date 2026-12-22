@@ -182,6 +182,51 @@ func (e *Editor) fitGroups(ids ...ID) []Change {
 	return res
 }
 
+// withAutoFit 對使用者動作 c（已套用）影響到的群組套用自動撐大，併入同一筆變更。
+// 由 notify 統一呼叫，所以任何會移動或新增子節點的動作都不必各自處理。
+func (e *Editor) withAutoFit(c Change) Change {
+	if !e.AutoFitGroups {
+		return c
+	}
+	var dirty []ID
+	parent := func(id ID) {
+		if n := e.lookup(id); n != nil {
+			if p := e.parentOf(n); p != nil {
+				dirty = append(dirty, p.ID)
+			}
+		}
+	}
+	var walk func(Change)
+	walk = func(c Change) {
+		switch c.Kind {
+		case ChangeBatch:
+			for _, b := range c.Batch {
+				walk(b)
+			}
+		case ChangeMove:
+			for _, m := range c.Moves {
+				parent(m.ID)
+			}
+		case ChangeAddNode:
+			parent(c.Node.ID)
+		case ChangeReparent:
+			parent(c.Parent.ID)
+		case ChangeResize: // 只看它的父群組：使用者手動設定的尺寸不在此覆寫
+			parent(c.Resize.ID)
+		}
+	}
+	walk(c)
+	fits := e.fitGroups(dirty...)
+	if len(fits) == 0 {
+		return c
+	}
+	if c.Kind != ChangeBatch {
+		c = Change{Kind: ChangeBatch, Batch: []Change{c}}
+	}
+	c.Batch = append(slices.Clone(c.Batch), fits...)
+	return c
+}
+
 // fitAxis 算出一軸上群組應佔的範圍（相對於目前原點）。lo/hi 是子節點加上內距後的範圍，size 是目前長度。
 func fitAxis(lo, hi, size, minSize float32, shrink bool) (float32, float32) {
 	if !shrink {
