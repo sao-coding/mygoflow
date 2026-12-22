@@ -58,18 +58,19 @@ func (e *Editor) headerH(n *Node) float32 {
 func (e *Editor) portPosSide(n *Node, out bool, i int, side PortSide) (float32, float32) {
 	w, h := e.NodeSize(n)
 	ports := portList(n, out)
-	x := n.X
+	nx, ny := e.abs(n)
+	x := nx
 	if side == SideRight {
-		x = n.X + w
+		x = nx + w
 	}
 	if ports[i].Y > 0 { // 固定在內容中的某個位置（例如資料表的某一欄）
-		return x, n.Y + ports[i].Y
+		return x, ny + ports[i].Y
 	}
 	hh := e.headerH(n)
 	if hasPortLabels(n) { // 列式：不依賴量測高度，位置由 layout 規則直接決定
-		return x, n.Y + hh + e.PortRowHeight*(float32(i)+0.5)
+		return x, ny + hh + e.PortRowHeight*(float32(i)+0.5)
 	}
-	return x, n.Y + hh + (h-hh)*float32(i+1)/float32(len(ports)+1)
+	return x, ny + hh + (h-hh)*float32(i+1)/float32(len(ports)+1)
 }
 
 // portPos 回傳埠的預設位置（SideBoth 以右側計；有邊連著時實際位置由 edgeRoute 依邊決定）。
@@ -98,7 +99,9 @@ func (e *Editor) resolveSide(key sideKey, p Port, out bool, n, m *Node) PortSide
 	}
 	nw, _ := e.NodeSize(n)
 	mw, _ := e.NodeSize(m)
-	dx := (m.X + mw/2) - (n.X + nw/2)
+	nx, _ := e.abs(n)
+	mx, _ := e.abs(m)
+	dx := (mx + mw/2) - (nx + nw/2)
 	switch {
 	case dx > e.SideHysteresis:
 		s = SideRight
@@ -319,7 +322,8 @@ func (e *Editor) drawPreview(p *ui.Painter, r ui.Rect) {
 	if side == SideBoth { // 預覽：依游標在固定端節點的左或右決定從哪側出
 		w, _ := e.NodeSize(f)
 		side = SideRight
-		if e.conn.x < f.X+w/2 {
+		x, _ := e.abs(f)
+		if e.conn.x < x+w/2 {
 			side = SideLeft
 		}
 	}
@@ -541,10 +545,15 @@ func (e *Editor) defaultCard(c *ui.Context, n *Node, k *Card) {
 
 func (e *Editor) nodeView(c *ui.Context, n *Node) {
 	st := e.styleOf(n)
-	e.pos[n.ID] = [2]float32{n.X, n.Y}
+	nx, ny := e.abs(n)
+	e.pos[n.ID] = [2]float32{nx, ny}
 	sel := e.sel.HasNode(n.ID)
-	box := ui.Box(c).Key(string(n.ID)).Absolute().Left(n.X).Top(n.Y).
-		Background(st.bg).Radius(st.radius).
+	bg := st.bg
+	if e.groups[n.ID] { // 群組：半透明底、不畫陰影，底下的邊才看得見
+		bg, st.noShadow = e.groupBackground(bg), true
+	}
+	box := ui.Box(c).Key(string(n.ID)).Absolute().Left(nx).Top(ny).
+		Background(bg).Radius(st.radius).
 		Focusable().TabStop(false).FocusRing(false) // 按到節點非 widget 處時，焦點留在節點（Delete/Undo 才收得到）
 	if !st.noShadow && st.shadow != (ui.Color{}) {
 		box = box.Shadow(0, 4, 14, 0, st.shadow)
@@ -575,34 +584,24 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 		if ev.Kind != ui.InputPointerDown || e.onPort(n, ev.X, ev.Y) {
 			return // 按在埠上：留給埠的 handler（連線/改接），不改變選取（否則會清掉「選取的邊」這個改接前提）
 		}
-		if ev.Button == 1 {
-			if e.OnNodeContextMenu != nil {
-				o := e.pos[n.ID]
-				e.OnNodeContextMenu(n, o[0]+ev.X, o[1]+ev.Y)
-			}
+		o := e.pos[n.ID]
+		e.skipped = ""
+		if e.groupEdgeAt(n, o[0]+ev.X, o[1]+ev.Y) {
+			e.skipped = n.ID // 交給邊；若實際按到拖曳把手，headerInput 會補做節點的選取
 			return
 		}
-		if ev.Button != 0 {
-			return
-		}
-		switch {
-		case ev.Mods&(ui.Shift|ui.Ctrl) != 0:
-			e.ToggleNode(n.ID)
-		case !e.sel.HasNode(n.ID):
-			e.SelectNode(n.ID)
-		}
-		if ev.Clicks >= 2 {
-			if e.OnNodeDoubleClick != nil {
-				e.OnNodeDoubleClick(n)
-			}
-		} else if e.OnNodeClick != nil {
-			e.OnNodeClick(n)
-		}
+		e.pressNode(n, ev)
 	})
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		// 此 handler 位於節點內所有 widget 的 hit chain 上：press 一律回傳 false（不搶 widget）；
 		// 只收鍵盤（節點有焦點時）與縮放（InputZoom 只送第一個有 handler 的元素，需轉交畫布）。
 		switch ev.Kind {
+		case ui.InputPointerDown:
+			o := e.pos[n.ID]
+			if gx, gy := o[0]+ev.X, o[1]+ev.Y; !e.onPort(n, ev.X, ev.Y) && e.groupEdgeAt(n, gx, gy) {
+				ev.X, ev.Y = e.GraphToScreen(gx, gy)
+				return e.handleCanvas(ev)
+			}
 		case ui.InputKeyDown:
 			return e.handleKey(ev)
 		case ui.InputZoom:
@@ -640,6 +639,33 @@ func (e *Editor) nodeView(c *ui.Context, n *Node) {
 	})
 }
 
+// pressNode 處理節點上的按下：右鍵選單回呼、選取、點擊回呼。ev 的座標是節點局部座標。
+func (e *Editor) pressNode(n *Node, ev ui.InputEvent) {
+	if ev.Button == 1 {
+		if e.OnNodeContextMenu != nil {
+			o := e.pos[n.ID]
+			e.OnNodeContextMenu(n, o[0]+ev.X, o[1]+ev.Y)
+		}
+		return
+	}
+	if ev.Button != 0 {
+		return
+	}
+	switch {
+	case ev.Mods&(ui.Shift|ui.Ctrl) != 0:
+		e.ToggleNode(n.ID)
+	case !e.sel.HasNode(n.ID):
+		e.SelectNode(n.ID)
+	}
+	if ev.Clicks >= 2 {
+		if e.OnNodeDoubleClick != nil {
+			e.OnNodeDoubleClick(n)
+		}
+	} else if e.OnNodeClick != nil {
+		e.OnNodeClick(n)
+	}
+}
+
 func (e *Editor) port(c *ui.Context, n *Node, i int, out bool, st nodeStyle) {
 	if portList(n, out)[i].Hidden {
 		return
@@ -652,7 +678,8 @@ func (e *Editor) port(c *ui.Context, n *Node, i int, out bool, st nodeStyle) {
 func (e *Editor) portDot(c *ui.Context, n *Node, i int, out bool, side PortSide, st nodeStyle) {
 	r := e.PortRadius
 	px, py := e.portPosSide(n, out, i, side)
-	ox, oy := px-n.X-r, py-n.Y-r // 埠元素左上角相對節點
+	nx, ny := e.abs(n)
+	ox, oy := px-nx-r, py-ny-r // 埠元素左上角相對節點
 	pe := ui.Box(c).Absolute().Left(ox).Top(oy).Size(2*r, 2*r).Radius(r).Background(e.portColor(n, out, i)).Border(1.5, st.bg)
 	var ref PortRef
 	if out {
@@ -704,7 +731,8 @@ func (e *Editor) onPort(n *Node, lx, ly float32) bool {
 			}
 			for _, side := range e.portSides(n, out, i) {
 				px, py := e.portPosSide(n, out, i, side)
-				if math.Hypot(float64(lx-(px-n.X)), float64(ly-(py-n.Y))) <= float64(r) {
+				nx, ny := e.abs(n)
+				if math.Hypot(float64(lx-(px-nx)), float64(ly-(py-ny))) <= float64(r) {
 					return true
 				}
 			}

@@ -41,7 +41,7 @@ type PortRef struct {
 	Port string
 }
 
-// Node 是圖中的節點。X、Y 為圖座標（graph space），與視口無關。
+// Node 是圖中的節點。X、Y 為圖座標（graph space），與視口無關；有 ParentID 時為相對於父節點左上角的座標。
 //
 // W、H 為 0 表示該軸「自動貼合內容」（量測自上一幀 layout，見 Editor.DefaultWidth/DefaultHeight）；
 // 大於 0 表示固定尺寸覆寫。埠位置、命中與裁剪使用有效尺寸（固定值或量測值）。
@@ -58,6 +58,9 @@ type Node struct {
 	Type string
 	// Style 非 nil 時覆寫此節點的卡片樣式（只覆寫有設定的欄位，見 NodeStyle）。
 	Style *NodeStyle
+	// ParentID 非空時此節點是子節點（見 subflow.go）；Extent 限制其移動範圍。
+	ParentID ID
+	Extent   Extent
 }
 
 // ArrowKind 是邊的箭頭：End = 在 To 端（輸入埠）指向節點，Start = 在 From 端（輸出埠）指向來源節點。

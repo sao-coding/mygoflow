@@ -50,6 +50,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - Dashed and animated edges, edge labels, arrowheads and ER cardinality markers (one / many / zero-or-one / zero-or-many), port labels
 - Ports anchored to rows of your content, with automatic left/right side selection
 - Clean default node cards (dark and light styles), a `NodeStyle` for per-editor and per-node styling, and custom node types (`Editor.NodeTypes`) where you draw the whole card
+- Sub flows: child nodes with parent-relative positions, nesting, `ExtentParent`, delete and undo of whole groups
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)

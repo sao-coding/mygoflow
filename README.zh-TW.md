@@ -50,6 +50,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - 虛線與動畫邊、邊標籤、箭頭與 ER 基數記號（一／多／零或一／零或多）、埠標籤
 - 埠可釘在內容的某一列，並自動選左／右側
 - 乾淨的預設節點卡片（深色／淺色）、`NodeStyle` 樣式（編輯器與逐節點）、自訂節點類型（`Editor.NodeTypes`，整張卡片自己畫）
+- 子流程：子節點以父節點為原點定位、支援巢狀、`ExtentParent` 限制範圍、整組刪除與復原
 - 多選（Shift/Ctrl 點擊、框選）、群組拖曳、Delete 刪除
 - 可逆的 `Change` 變更串流（`OnChange`）與選用的 `History`（undo/redo）
 - 對齊格線、minimap、背景格線、視口裁剪（可處理數千節點）

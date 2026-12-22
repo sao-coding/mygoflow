@@ -101,10 +101,14 @@ func (e *Editor) minimapKey(m mmap) uint64 {
 	mix(m.s)
 	mix(m.ox)
 	mix(m.oy)
-	for _, n := range e.Graph.Nodes {
+	for _, n := range e.drawOrder() {
 		w, hh := e.NodeSize(n)
-		mix(n.X)
-		mix(n.Y)
+		x, y := e.abs(n)
+		mix(x)
+		mix(y)
+		if e.groups[n.ID] {
+			mix(1)
+		}
 		mix(w)
 		mix(hh)
 		mix(float32(n.Color.R)*65536 + float32(n.Color.G)*256 + float32(n.Color.B))
@@ -118,13 +122,17 @@ func (e *Editor) drawMinimap(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	nodes := func(cp *ui.Painter, ox, oy float32) {
-		for _, n := range e.Graph.Nodes {
+		for _, n := range e.drawOrder() {
 			w, h := e.NodeSize(n)
+			x, y := e.abs(n)
 			nc := e.Style.MinimapNode
 			if n.Color != zeroColor {
 				nc = n.Color
 			}
-			cp.Fill(ui.Rect{X: ox + n.X*m.s + m.ox, Y: oy + n.Y*m.s + m.oy, W: max(w*m.s, 1), H: max(h*m.s, 1)}, nc, 1.5)
+			if e.groups[n.ID] {
+				nc = nc.Alpha(0.4)
+			}
+			cp.Fill(ui.Rect{X: ox + x*m.s + m.ox, Y: oy + y*m.s + m.oy, W: max(w*m.s, 1), H: max(h*m.s, 1)}, nc, 1.5)
 		}
 	}
 	if e.MinimapCache {

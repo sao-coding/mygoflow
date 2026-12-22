@@ -12,12 +12,20 @@ const (
 	ChangeReconnect                        // 邊的端點改接到別的埠
 	ChangeEditEdge                         // 邊的 Label/Arrow 改變（Edge 為新值、Old 為舊值）
 	ChangeBatch                            // 多個 Change，依序套用；反向則逆序
+	ChangeReparent                         // 節點改換父節點（Parent 欄位）
 )
 
 // Move 是一個節點的位移記錄。
 type Move struct {
 	ID       ID
 	From, To [2]float32 // {X, Y}
+}
+
+// Reparent 是一次改換父節點的記錄；FromPos、ToPos 是改換前後的（相對）座標。
+type Reparent struct {
+	ID             ID
+	From, To       ID
+	FromPos, ToPos [2]float32
 }
 
 // Change 是一筆「可逆」的圖變更記錄。使用者擁有狀態，所以 Editor 不替使用者決定怎麼存；
@@ -28,11 +36,12 @@ type Change struct {
 	Moves []Move // ChangeMove
 	// ChangeAddEdge / ChangeRemoveEdge：Edge 為邊的快照，Index 為它在 Graph.Edges 的位置。
 	// ChangeReconnect：Edge 為新值、Old 為舊值（同一個 ID）。
-	Edge  Edge
-	Old   Edge
-	Node  *Node // ChangeAddNode / ChangeRemoveNode
-	Index int   // 邊或節點在切片中的位置（還原時插回原處）
-	Batch []Change
+	Edge   Edge
+	Old    Edge
+	Node   *Node // ChangeAddNode / ChangeRemoveNode
+	Index  int   // 邊或節點在切片中的位置（還原時插回原處）
+	Batch  []Change
+	Parent Reparent // ChangeReparent
 }
 
 // Inverse 回傳 c 的反向變更。
@@ -54,6 +63,9 @@ func (c Change) Inverse() Change {
 		r.Kind = ChangeAddNode
 	case ChangeReconnect, ChangeEditEdge:
 		r.Edge, r.Old = c.Old, c.Edge
+	case ChangeReparent:
+		p := c.Parent
+		r.Parent = Reparent{p.ID, p.To, p.From, p.ToPos, p.FromPos}
 	case ChangeBatch:
 		r.Batch = make([]Change, len(c.Batch))
 		for i, x := range c.Batch {
@@ -107,6 +119,10 @@ func (g *Graph) Apply(c Change) {
 			n := c.Edge
 			n.ID, n.From, n.To = e.ID, e.From, e.To // 只改外觀欄位，不動身分與端點
 			*e = n
+		}
+	case ChangeReparent:
+		if n := g.Node(c.Parent.ID); n != nil {
+			n.ParentID, n.X, n.Y = c.Parent.To, c.Parent.ToPos[0], c.Parent.ToPos[1]
 		}
 	case ChangeBatch:
 		for _, x := range c.Batch {
