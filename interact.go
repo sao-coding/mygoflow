@@ -469,7 +469,11 @@ func (e *Editor) overNode(gx, gy float32) bool {
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
 		x, y := e.abs(n)
-		if gx >= x-m && gx <= x+w+m && gy >= y && gy <= y+h {
+		my := float32(0)
+		if hasVerticalPorts(n) {
+			my = m // 上下緣的埠圓點也突出在節點外
+		}
+		if gx >= x-m && gx <= x+w+m && gy >= y-my && gy <= y+h+my {
 			if !e.groups[n.ID] {
 				return true
 			}

@@ -299,15 +299,15 @@ func (e *Editor) NodeSize(n *Node) (w, h float32) {
 	return
 }
 
-// hasPortLabels 回報節點是否有任一埠帶 Label（啟用列式埠排版）。
+// hasPortLabels 回報節點是否有任一左右緣埠帶 Label（啟用列式埠排版）。
 func hasPortLabels(n *Node) bool {
 	for _, p := range n.Inputs {
-		if p.Label != "" {
+		if p.Label != "" && !verticalSide(p.Side) {
 			return true
 		}
 	}
 	for _, p := range n.Outputs {
-		if p.Label != "" {
+		if p.Label != "" && !verticalSide(p.Side) {
 			return true
 		}
 	}
