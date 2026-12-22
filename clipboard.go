@@ -270,7 +270,7 @@ func (e *Editor) clipboardKey(ev ui.InputEvent) bool {
 		if !e.Cut() {
 			return false
 		}
-		e.canvas.Focus() // 有焦點的節點可能剛被剪掉；把焦點留在畫布，才能接著貼上或復原
+		e.refocus = true // 有焦點的節點可能剛被剪掉；把焦點留在畫布，才能接著貼上或復原
 		return true
 	case "paste":
 		return e.Paste()

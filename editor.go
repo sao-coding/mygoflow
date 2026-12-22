@@ -136,6 +136,7 @@ type Editor struct {
 
 	// ---- 內部狀態 ----
 	canvas ui.Handle
+	refocus bool // 下一次 build 把焦點移到畫布（有焦點的節點被刪除之後）
 	sel    Selection
 	size   [2]float32        // 上一幀畫布大小（螢幕 px）
 	origin [2]float32        // 上一幀畫布左上角（視窗座標）
@@ -399,6 +400,10 @@ func (e *Editor) View(c *ui.Context) {
 	outer := ui.Box(c).Fill().Clip().Background(e.Style.Background).Focusable().FocusRing(false).Bind(&e.canvas)
 	outer.Draw(e.draw)
 	outer.HandleInput(e.handleCanvas)
+	if e.refocus {
+		e.refocus = false
+		outer.Focus(ui.FocusOptions{PreventScroll: true})
+	}
 	b := outer.Bounds()
 	if b.W > 0 {
 		e.size = [2]float32{b.W, b.H}

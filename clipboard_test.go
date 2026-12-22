@@ -381,3 +381,16 @@ func TestUndoRightAfterDeleteKey(t *testing.T) {
 		t.Error("Delete 後 Ctrl+Z 沒有作用")
 	}
 }
+
+// 同一個 Editor 顯示在兩個視窗時，Delete 與剪下不可 panic。
+func TestDeleteAndCutWithTwoWindows(t *testing.T) {
+	h := newHarness(t)
+	h.tt.Frame()
+	other := ui.NewTester(h.ed.View, 960, 600)
+	other.Frame()
+	h.tt.ClickAt(h.header("a"))
+	h.tt.Key(0, ui.KeyDelete)
+	h.tt.ClickAt(h.header("b"))
+	h.tt.Key(ui.Cmd, ui.KeyX)
+	h.wantGraph(1, 0)
+}

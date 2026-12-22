@@ -166,7 +166,7 @@ func (e *Editor) handleKey(ev ui.InputEvent) bool {
 		if !e.DeleteSelection() {
 			return false
 		}
-		e.canvas.Focus() // 有焦點的節點可能剛被刪掉；把焦點留在畫布，才能接著復原
+		e.refocus = true // 有焦點的節點可能剛被刪掉；把焦點留在畫布，才能接著復原
 		return true
 	case cmd && ev.Key == ui.KeyZ && ev.Mods&ui.Shift == 0:
 		return e.Undo()
