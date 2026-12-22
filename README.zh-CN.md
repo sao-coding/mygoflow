@@ -46,6 +46,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 
 - 平移（拖拽、滚动）、缩放（pinch、Ctrl+滚轮；以光标为锚点、有上下限）、`FitView`
 - 视口控制，可带动画（`FitViewNodes`、`CenterOnNode`、`SetCenter`、`FitBounds`）、平移范围限制、节点工具栏
+- 节点搜索与快速新增（quick-add）面板，支持键盘与鼠标；快捷键或按钮由 app 自行绑定
 - 画布上的浮层面板（Panel，可放任意 widget）与内置控制栏（缩放、FitView、锁定）
 - 节点内可放真实 widget（Button、TextInput…）；节点尺寸可自动贴合内容或固定
 - 边上可放真实 widget（`Editor.EdgeContent`），例如路径中点的删除或插入按钮

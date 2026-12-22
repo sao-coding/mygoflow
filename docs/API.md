@@ -154,6 +154,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
 - Viewport: `FitView(pad)`, `FitViewNodes(ids, pad)`, `FitBounds(rect, pad)`, `CenterOnNode(id)`, `SetCenter(x, y, zoom)`, `Transition(d)` (animated forms, see "Viewport control"), `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
+- Palettes: `OpenNodeSearch()`, `OpenQuickAdd()`, `OpenQuickAddAt(x, y)`, `ClosePalette()`, `PaletteOpen()` (see "Node search and quick-add")
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
 `ScreenToGraph` and `GraphToScreen` use canvas-local coordinates. `Origin()` is the canvas's top-left in window coordinates; add it to convert.
@@ -220,6 +221,36 @@ As with widgets inside nodes, a button that takes the keyboard focus also takes 
 | `OnLockChange(locked)` | Called after the user presses Lock / Unlock |
 
 Lock toggles `ReadOnly`: no connecting, reconnecting or deleting, but nodes can still be moved and selected, and pan and zoom keep working.
+
+## Node search and quick-add
+
+Two optional palettes share one component: a text field over a list, drawn as a panel on the canvas. Only one is open at a time; opening one replaces the other. **No shortcut is bound by default**: call these from your own shortcut, button or menu (see the README).
+
+| Method | Effect |
+|---|---|
+| `OpenNodeSearch()` | Search the nodes of the graph |
+| `OpenQuickAdd() bool` | Add from `NodeCatalog`, centered in the viewport (as it is when the entry is chosen) |
+| `OpenQuickAddAt(x, y) bool` | The same, with the new node's top-left at graph point `(x, y)` |
+| `ClosePalette()` | Close and give the keyboard focus to the canvas |
+| `PaletteOpen() bool` | Whether either palette is open |
+
+| Field | Meaning |
+|---|---|
+| `NodeCatalog` | `[]NodeTemplate{Name, Keywords, New}` |
+| `NodeMatcher(n, query)` | Replaces the default node filter |
+| `PalettePosition` | A `PanelPosition`, default `PanelTopCenter` |
+| `PaletteMaxResults` | Rows listed at most, default 50; the rest are counted ("N more") |
+| `SearchDuration` | Animation of the centering, default 250 ms; `<= 0` jumps |
+
+**Keys.** The field has the focus on opening. Up and Down move (wrapping around), Enter chooses, Escape closes, and clicking a row chooses it. Typing, Backspace, Delete and Ctrl+Z act on the text only. The list scrolls and keeps the current row visible; the selection returns to the first row when the query changes.
+
+**Focus.** Choosing an entry, Escape and `ClosePalette` give the focus back to the canvas, so Delete and Undo work at once. Moving the focus elsewhere (pressing the canvas or another widget, Tab) closes the palette and leaves the focus where it went. Pressing, scrolling or pinching on the palette never reaches the canvas.
+
+**Search.** By default a node matches when its `Title` or `ID` contains the query, ignoring case; results follow `Graph.Nodes` order. `NodeMatcher` receives the query with surrounding spaces removed, possibly empty. Nodes have no hidden flag: to keep one out of the results, return false for it from `NodeMatcher`. Off-screen nodes are searched like any other. Choosing a result selects the node and centers it without changing the zoom (child nodes at their absolute position). A `NoSelect` node is listed and centered, but the selection is left as it was, as when it is clicked.
+
+**Quick-add.** Entries match on `Name` or any of `Keywords`, ignoring case. `New` must return a node that is not in the graph yet; its `X` and `Y` are overwritten, and an empty `ID` is generated ("n1", "n2", …). If `New` is nil or returns nil, or the ID is already used, nothing is added and the palette stays open with a message. The position respects `SnapGrid`, `NodeExtent` and, for a node with a `ParentID`, its parent (coordinates are made relative, and `ExtentParent` applies). The addition is one `ChangeAddNode`: one undo step, reported to `OnChange`; the new node is then selected. While `ReadOnly`, quick-add does not open, and an open one closes. It also does not open with an empty catalog.
+
+To open quick-add where the user pointed, pass graph coordinates, for example the ones `OnPaneContextMenu` gives you.
 
 ## Changes and history
 
@@ -400,6 +431,8 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - There is no port type system; use `CanConnect`.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.
+- Search and quick-add use the size of a node before it has been measured (`DefaultWidth` / `DefaultHeight`) for axes left automatic: centering on a node that has never been on screen, or on a newly added auto-sized node, can be off by half the difference.
+- The palettes match plain substrings (no fuzzy matching or ranking), and search scans every node while it is open.
 - Panels and the node toolbar block presses that start on them; a connection or node drag that starts elsewhere and is released over one still acts on what is beneath.
 - `GridCache` looks blurry at fractional pan offsets and on high-DPI displays, so it is off by default.
 - MyGo v0.10.0 is 0.x; its API may change.

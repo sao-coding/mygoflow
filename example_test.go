@@ -58,3 +58,18 @@ func ExampleNodeRenderer() {
 	}
 	_ = ui.View(func(c *ui.Context) { editor.View(c) })
 }
+
+// ExampleEditor_OpenNodeSearch compiles the "Node search and quick-add" snippet of the README.
+func ExampleEditor_OpenNodeSearch() {
+	editor := mygoflow.NewEditor(&mygoflow.Graph{}, &mygoflow.Viewport{})
+	editor.NodeCatalog = []mygoflow.NodeTemplate{
+		{Name: "HTTP request", Keywords: []string{"fetch", "api"}, New: func() *mygoflow.Node {
+			return &mygoflow.Node{Title: "HTTP request"} // an empty ID is generated
+		}},
+	}
+	_ = ui.View(func(c *ui.Context) {
+		c.OnShortcut(ui.Cmd, ui.KeyK, editor.OpenNodeSearch) // Ctrl+K, Cmd+K on macOS
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyA, func() { editor.OpenQuickAdd() })
+		editor.View(c)
+	})
+}

@@ -7,7 +7,7 @@ const (
 	ChangeMove       ChangeKind = iota + 1 // 一或多個節點移動（拖曳結束時提交一筆）
 	ChangeAddEdge                          // 新增邊（連線）
 	ChangeRemoveEdge                       // 刪除邊
-	ChangeAddNode                          // 新增節點（目前只由 undo 產生；使用者自行加節點請用 Editor.ApplyChange）
+	ChangeAddNode                          // 新增節點（quick-add 與 undo 產生；app 自行加節點請用 Editor.ApplyChange）
 	ChangeRemoveNode                       // 刪除節點（其邊以 Batch 中的 ChangeRemoveEdge 另外記錄）
 	ChangeReconnect                        // 邊的端點改接到別的埠
 	ChangeEditEdge                         // 邊的 Label/Arrow 改變（Edge 為新值、Old 為舊值）
