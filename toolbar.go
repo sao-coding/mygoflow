@@ -27,6 +27,10 @@ func (e *Editor) shield(el ui.Element) {
 	})
 }
 
+// noMenuBeneath 讓浮層外框 el 內的右鍵不會開啟更外層（畫布、app）的右鍵選單。MyGo 由最內層有選單的元素
+// 開啟選單，沒有項目的選單不顯示；浮層內的 widget（例如輸入框）自己的選單在更內層，不受影響。
+func noMenuBeneath(el ui.Element) { el.PopoverMenu(func(*ui.Menu) {}) }
+
 // nodeToolbarView 在唯一被選取的節點旁，以固定螢幕大小顯示 NodeToolbar。
 func (e *Editor) nodeToolbarView(c *ui.Context) {
 	if e.NodeToolbar == nil || len(e.sel.Nodes) != 1 || e.size[0] <= 0 {
@@ -55,7 +59,9 @@ func (e *Editor) nodeToolbarView(c *ui.Context) {
 		top, main = y-off-span, ui.End
 	}
 	c.Key("node-toolbar:" + string(n.ID)) // 換節點時不沿用 widget 狀態
-	ui.Column(c).Absolute().Left(left).Top(top).Width(span).Height(span).PassThrough().
+	frame := ui.Column(c).Absolute().Left(left).Top(top).Width(span).Height(span).PassThrough()
+	noMenuBeneath(frame)
+	frame.
 		Justify(main).AlignItems(cross).Children(func() {
 		bar := ui.Row(c)
 		e.shield(bar)

@@ -52,7 +52,9 @@ func (e *Editor) Panel(c *ui.Context, pos PanelPosition, fn func()) ui.Element {
 	}
 	var panel ui.Element
 	// 透明的全畫布框只負責對齊，不擋輸入。
-	ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+	frame := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough()
+	noMenuBeneath(frame)
+	frame.
 		Padding(panelMargin, panelMargin, bottom, panelMargin).Justify(v).AlignItems(h).Children(func() {
 		panel = ui.Column(c)
 		e.shield(panel)

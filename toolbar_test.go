@@ -125,3 +125,41 @@ func TestNodeToolbarShieldsCanvas(t *testing.T) {
 		t.Errorf("empty canvas blocked: %+v", *h.vp)
 	}
 }
+
+// 在浮層上按右鍵不可觸發畫布（或 app 外層）的右鍵選單；浮層內的輸入框仍有自己的選單。
+func TestRightClickOnOverlaysDoesNotReachMenusBeneath(t *testing.T) {
+	h := newHarness(t)
+	text, field := "", ui.Rect{}
+	h.ed.NodeToolbar = func(c *ui.Context, _ *Node) { ui.Text(c, "TOOLBAR") }
+	h.ed.Overlay = func(c *ui.Context) {
+		h.ed.Panel(c, PanelTopRight, func() {
+			ui.Text(c, "PANEL")
+			field = ui.TextInput(c, &text).Width(120).Bounds()
+		})
+	}
+	h.tt = ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() { h.ed.View(c) }).PopoverMenu(func(m *ui.Menu) { m.Item("beneath") })
+	}, 960, 600)
+	h.ed.SelectNode("a")
+	h.tt.Frame()
+	h.tt.Frame()
+	right := func(s string) []string {
+		r := field
+		if s != "field" {
+			r = findText(t, h, s)
+		}
+		h.tt.RightClickAt(r.X+r.W/2, r.Y+r.H/2)
+		h.tt.Frame()
+		return h.tt.Menu()
+	}
+	for _, s := range []string{"TOOLBAR", "PANEL"} {
+		if got := right(s); len(got) != 0 {
+			t.Errorf("%s 上開了底下的選單 %q", s, got)
+			h.tt.Key(0, ui.KeyEscape)
+			h.tt.Frame()
+		}
+	}
+	if got := right("field"); len(got) == 0 || got[0] == "beneath" {
+		t.Errorf("輸入框的選單 = %q", got)
+	}
+}
