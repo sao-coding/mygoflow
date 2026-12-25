@@ -55,6 +55,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - Node resizing with corner and edge handles, minimum size, undo/redo
 - A global node extent, and per-node `NoDrag` / `NoSelect` / `NoDelete`
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
+- Opt-in context menus for nodes, edges and the canvas, and a menu where a new connection is dropped on empty space; `AddConnectedNode` adds a node and its edge as one undo step
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)
 

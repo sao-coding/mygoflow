@@ -6,6 +6,7 @@
 //   - 拖標題列移動節點（Shift/Ctrl 點擊多選、Shift+拖曳空白處框選、群組拖曳）
 //   - 從任一埠拖曳連線；先選取一條邊，再拖它端點的埠即可改接，放在空白處則刪除
 //   - Delete/Backspace 刪除選取；Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z undo/redo
+//   - 在節點、邊或空白處按右鍵開啟選單；把連線拖到空白處放開可新增並接上節點
 //   - 選取節點或邊後，右側側欄顯示並即時編輯它的設定（與節點內的控制項共用同一份使用者狀態）
 package main
 
@@ -135,10 +136,9 @@ func newApp() *app {
 	th.FontSize = 12.5
 	a.theme = th
 
-	const w = 232 // 節點寬度固定、高度自動貼合內容（節點只放關鍵控制項，因此很緊湊）
 	node := func(id mygoflow.ID, title string, cat category, x, y float32, data any, in, out []mygoflow.Port) {
 		a.meta[id] = cat
-		a.graph.AddNode(&mygoflow.Node{ID: id, Type: "ai", Title: title, Color: cat.col, X: x, Y: y, W: w, Inputs: in, Outputs: out, Data: data})
+		a.graph.AddNode(&mygoflow.Node{ID: id, Type: "ai", Title: title, Color: cat.col, X: x, Y: y, W: nodeW, Inputs: in, Outputs: out, Data: data})
 	}
 	node("prompt", "Prompt", catInput, 0, 60, &promptState{"Summarize the latest release notes", "Concise", "English", "You are a helpful release-notes assistant."},
 		nil, []mygoflow.Port{port("text", "text", colText)})
@@ -179,6 +179,7 @@ func newApp() *app {
 		return portColor(&a.graph, from, true) == portColor(&a.graph, to, false)
 	}
 	e.Content = a.content
+	e.NodeMenu, e.EdgeMenu, e.PaneMenu, e.ConnectMenu = a.nodeMenu, a.edgeMenu, a.paneMenu, a.connectMenu
 	a.autoFit = true
 	e.OnViewportChange = func(mygoflow.Viewport) {
 		if !a.fitting {
@@ -267,10 +268,14 @@ func (a *app) content(c *ui.Context, n *mygoflow.Node) {
 
 // reply 以其他節點的即時狀態算出一段預覽：改上游任何控制項（節點內或側欄），這裡立刻跟著變。
 func (a *app) reply() (string, *modelState) {
-	p := a.graph.Node("prompt").Data.(*promptState)
-	r := a.graph.Node("retriever").Data.(*retrieverState)
-	m := a.graph.Node("llm").Data.(*modelState)
-	g := a.graph.Node("guard").Data.(*guardState)
+	pn, rn, mn, gn := a.graph.Node("prompt"), a.graph.Node("retriever"), a.graph.Node("llm"), a.graph.Node("guard")
+	if pn == nil || rn == nil || mn == nil || gn == nil { // 上游節點被刪除
+		return "Restore the upstream nodes to see a preview.", &modelState{}
+	}
+	p := pn.Data.(*promptState)
+	r := rn.Data.(*retrieverState)
+	m := mn.Data.(*modelState)
+	g := gn.Data.(*guardState)
 	reply := fmt.Sprintf("[%s] Based on %d %s results, here is a %s answer to “%s”.",
 		m.model, int(r.topK), strings.ToLower(r.source), strings.ToLower(p.tone), p.text)
 	if g.pii {

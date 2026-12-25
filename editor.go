@@ -133,6 +133,16 @@ type Editor struct {
 	// 以及 Undo/Redo/ApplyChange 套用的變更都會呼叫。內容可逆，見 Change.Inverse。
 	OnChange func(c Change)
 
+	// 右鍵選單（選用，見 context_menu.go）：對節點、邊、空白畫布右鍵時，以 MyGo 的 PopoverMenu 顯示你在回呼中
+	// 加入的項目；gx, gy 是按下處的圖座標。回呼在選單顯示期間每幀都會呼叫，動作只能寫在項目的 Chosen() 之內。
+	// nil 或沒有加任何項目 = 不顯示。On*ContextMenu 照舊觸發。
+	NodeMenu func(m *ui.Menu, n *Node, gx, gy float32)
+	EdgeMenu func(m *ui.Menu, e *Edge, gx, gy float32)
+	PaneMenu func(m *ui.Menu, gx, gy float32)
+	// ConnectMenu（選用）：新連線放開在空白處時，於放開處顯示選單；參數同 OnConnectEnd。
+	// 項目通常以 AddConnectedNode 建立並接上新節點。
+	ConnectMenu func(m *ui.Menu, from PortRef, isOutput bool, gx, gy float32)
+
 	// ---- 內部狀態 ----
 	canvas ui.Handle
 	sel    Selection
@@ -179,6 +189,7 @@ type Editor struct {
 		dots bool
 	}
 	rz         resizeState
+	menus      menuState
 	idx        map[ID]int  // lookup 的節點索引
 	missing    map[ID]bool // 本幀查不到的 ID
 	groups     map[ID]bool // 有子節點的節點（最近一次 drawOrder）
@@ -399,6 +410,7 @@ func (e *Editor) View(c *ui.Context) {
 	outer := ui.Box(c).Fill().Clip().Background(e.Style.Background).Focusable().FocusRing(false).Bind(&e.canvas)
 	outer.Draw(e.draw)
 	outer.HandleInput(e.handleCanvas)
+	e.contextMenu(outer)
 	b := outer.Bounds()
 	if b.W > 0 {
 		e.size = [2]float32{b.W, b.H}
@@ -427,6 +439,7 @@ func (e *Editor) View(c *ui.Context) {
 		if e.Minimap && e.size[0] > 0 {
 			e.minimapView(c)
 		}
+		e.connectMenu(c, outer)
 	})
 }
 

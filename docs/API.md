@@ -136,7 +136,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `OnEdgeClick`, `OnEdgeDoubleClick`, `OnEdgeContextMenu` | Left click, double-click, or right-click (`gx, gy`) on an edge or its label |
 | `OnPaneContextMenu` | Right-click (`gx, gy`) on empty canvas space |
 | `OnConnectStart`, `OnConnectEnd` | When a new connection drag starts / ends (`ok=false` when released on empty space or invalid target) |
-| `OnConnect(e)` | A new edge was made |
+| `OnConnect(e)` | A new edge was made (also by `AddConnectedNode`) |
 | `OnEdgeRemoved`, `OnNodeRemoved` | After deletion |
 | `OnEdgeReconnected(e, old)` | An edge endpoint was moved to another port |
 | `OnEdgeDropped(e) (remove bool)` | A reconnect drag was released on empty space. Unset or `true` deletes the edge; `false` restores it. |
@@ -157,6 +157,49 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
 `ScreenToGraph` and `GraphToScreen` use canvas-local coordinates. `Origin()` is the canvas's top-left in window coordinates; add it to convert.
+
+## Context menus and dropping a connection
+
+All four fields are optional and use MyGo's `PopoverMenu`, drawn in the window.
+
+```go
+NodeMenu    func(m *ui.Menu, n *Node, gx, gy float32)
+EdgeMenu    func(m *ui.Menu, e *Edge, gx, gy float32)
+PaneMenu    func(m *ui.Menu, gx, gy float32)
+ConnectMenu func(m *ui.Menu, from PortRef, isOutput bool, gx, gy float32)
+```
+
+```go
+e.PaneMenu = func(m *ui.Menu, gx, gy float32) {
+    if m.Item("Fit view").Chosen() {
+        e.FitView(48)
+    }
+}
+e.ConnectMenu = func(m *ui.Menu, from mygoflow.PortRef, out bool, gx, gy float32) {
+    if m.Item("Add node").Chosen() {
+        _, err := e.AddConnectedNode(newNode(gx, gy), "", from, out)
+        // ...
+    }
+}
+```
+
+- The functions run in every frame while the menu shows. Only describe items, and act inside `Chosen()`.
+- `gx, gy` is the graph position of the right-click, or of the drop.
+- A function that is nil or adds no item shows no menu. If the target is deleted while the menu is open, the menu closes.
+- The menu belongs to the topmost object under the pointer. Widgets with a menu of their own, such as `TextInput`, keep it. The minimap has none.
+- `On*ContextMenu` callbacks fire as before (on press; on Windows the menu opens on release).
+- When a menu opens, the keyboard focus moves to the canvas, so it is there again when the menu closes and Delete and undo keep working.
+- `ConnectMenu` opens when a **new** connection is released inside the canvas and not on a node, a port or the minimap. `OnConnectEnd(..., ok=false)` still fires first. Reconnect drags use `OnEdgeDropped` instead.
+
+### Adding a connected node
+
+```go
+func (e *Editor) AddConnectedNode(n *Node, port string, from PortRef, fromOutput bool) (*Edge, error)
+```
+
+Adds `n` and an edge between it and the existing port `from` as one `ChangeBatch`, so one undo removes both. `fromOutput` says which side `from` is: the edge runs `from` → `n` for an output, `n` → `from` for an input. `port` names the port of `n`; empty means the first one that can connect.
+
+The rules of a manual connection apply (no hidden port, no self or duplicate edge, `CanConnect`, which sees `n` in the graph). `InitEdge`, `OnConnect` and `OnChange` run. It returns an error and leaves the graph unchanged when the editor is `ReadOnly`, `n` is nil, its ID is empty or taken, its `ParentID` does not exist, or no connection is allowed. `n.X` and `n.Y` are relative to the parent for a child node (subtract `Graph.NodePosition(parent)` from a graph position). The selection does not change.
 
 ## Changes and history
 
@@ -338,4 +381,5 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.
 - `GridCache` looks blurry at fractional pan offsets and on high-DPI displays, so it is off by default.
+- Context menus open with the right mouse button (Control-click on macOS). The menu key, Shift+F10 and touch long-press do not open the editor's menus, and the menus have not been tried in a real window.
 - MyGo v0.10.0 is 0.x; its API may change.

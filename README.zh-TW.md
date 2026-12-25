@@ -56,6 +56,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - 全域節點範圍限制，以及逐節點的 `NoDrag` / `NoSelect` / `NoDelete`
 - 多選（Shift/Ctrl 點擊、框選）、群組拖曳、Delete 刪除
 - 可逆的 `Change` 變更串流（`OnChange`）與選用的 `History`（undo/redo）
+- 選用的右鍵選單（節點、邊、畫布），以及把新連線放開在空白處時的選單；`AddConnectedNode` 一次新增節點與邊，一筆 undo
 - 對齊格線、minimap、背景格線、視口裁剪（可處理數千節點）
 
 完整 API：[docs/API.md](docs/API.md)。

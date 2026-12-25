@@ -209,3 +209,67 @@ func TestExampleEdgeStyles(t *testing.T) {
 		}
 	}
 }
+
+// 右鍵選單：刪除節點（含上游節點，預覽不可 panic）、由空白處新增節點；拉線到空白處新增並接線。
+func TestExampleMenus(t *testing.T) {
+	a := newApp()
+	tt := ui.NewTester(a.view, 1400, 820)
+	for i := 0; i < 5; i++ {
+		tt.Frame()
+	}
+	ox, oy := a.editor.Origin()
+	at := func(gx, gy float32) (float32, float32) {
+		x, y := a.editor.GraphToScreen(gx, gy)
+		return x + ox, y + oy
+	}
+	choose := func(path ...string) {
+		t.Helper()
+		if err := tt.ChooseMenuItem(path...); err != nil {
+			t.Fatal(err, tt.Menu())
+		}
+		tt.Frame()
+	}
+	nodes, edges := len(a.graph.Nodes), len(a.graph.Edges)
+
+	llm := a.graph.Node("llm")
+	tt.RightClickAt(at(llm.X+100, llm.Y+10))
+	choose("Delete node")
+	if a.graph.Node("llm") != nil {
+		t.Fatal("llm should be deleted")
+	}
+	a.editor.Undo()
+
+	tt.RightClickAt(at(300, -40))
+	choose("Add node", "Output")
+	if len(a.graph.Nodes) != nodes+1 {
+		t.Fatalf("nodes = %d", len(a.graph.Nodes))
+	}
+	a.editor.Undo()
+	if len(a.graph.Nodes) != nodes {
+		t.Fatal("undo add node")
+	}
+
+	// 從 Prompt 的 text 輸出埠拉到空白處
+	x0, y0, _, _, ok := a.editor.EdgeEndpoints("e1")
+	if !ok {
+		t.Fatal("e1")
+	}
+	px, py := at(x0, y0)
+	ex, ey := at(300, -40)
+	tt.Press(px, py)
+	tt.Move((px+ex)/2, (py+ey)/2)
+	tt.Move(ex, ey)
+	tt.Release(ex, ey)
+	tt.Frame()
+	if got := strings.Join(tt.Menu(), ","); got != "Add Safety filter,Add Output" {
+		t.Fatalf("connect menu = %q", got)
+	}
+	choose("Add Safety filter")
+	if len(a.graph.Nodes) != nodes+1 || len(a.graph.Edges) != edges+1 {
+		t.Fatalf("nodes %d edges %d", len(a.graph.Nodes), len(a.graph.Edges))
+	}
+	a.editor.Undo()
+	if len(a.graph.Nodes) != nodes || len(a.graph.Edges) != edges {
+		t.Error("undo should remove the node and its edge")
+	}
+}
