@@ -56,6 +56,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - A global node extent, and per-node `NoDrag` / `NoSelect` / `NoDelete`
 - Multi-select (Shift/Ctrl+click, box select), group drag, Delete
 - Reversible `Change` stream (`OnChange`) and an optional `History` (undo/redo)
+- Opt-in helper lines that snap dragged nodes to the edges and centers of other nodes, plus align and distribute methods for the selection
 - Snap-to-grid, minimap, background grid, viewport culling (thousands of nodes)
 
 Full reference: [docs/API.md](docs/API.md).

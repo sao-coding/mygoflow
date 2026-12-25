@@ -95,6 +95,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `InitEdge func(*Edge)` | Sets defaults (label, arrow) on new connections. |
 | `MinZoom`, `MaxZoom`, `ZoomSpeed` | Zoom limits and wheel sensitivity. |
 | `SnapGrid` | Snap node positions to this many graph units; 0 = off. |
+| `HelperLines`, `HelperLineDistance` | Snap dragged nodes to other nodes and draw guide lines (off); the snap distance in screen px (5). Color: `Style.HelperLine`. See "Helper lines, align and distribute". |
 | `PortSnap`, `HitTolerance` | Connection snap radius and edge hit tolerance, in screen px. |
 | `DisableCull`, `DisableGrid` | Turn off viewport culling / background grid. |
 | `NodesResizable`, `ResizeMinWidth`, `ResizeMinHeight` | Resizing for every node (off) and the default lower bound (80 × 40), see "Resizing". |
@@ -107,7 +108,7 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 
 | Field | Default / note |
 |---|---|
-| `Style` | Colors: `Header`, `Port`, `Edge`, `Grid`, `NodeBorder`, `NodeShadow`, `MinimapBorder`, `EdgeLabel`, `EdgeLabelBackground`, `PortLabel`. A transparent border/shadow turns it off. |
+| `Style` | Colors: `Header`, `Port`, `Edge`, `Grid`, `NodeBorder`, `NodeShadow`, `HelperLine` (falls back to `Selection` when zero), `MinimapBorder`, `EdgeLabel`, `EdgeLabelBackground`, `PortLabel`. A transparent border/shadow turns it off. |
 | `NodeRadius`, `EdgeWidth` | 6, 1.75 |
 | `NodeStyle`, `NodeTypes` | Default card style (see "Node cards and styling") and the custom renderers by `Node.Type` (see "Custom nodes") |
 | `EdgeType`, `CornerRadius` | Default path type (`EdgeBezier`) and the corner radius of `EdgeSmoothStep` (8) |
@@ -150,6 +151,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
+- Arrange: `AlignSelection(a)`, `DistributeSelection(d)`
 - Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
 - Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
@@ -248,6 +250,26 @@ Set `Node.Resizable`, or `Editor.NodesResizable` for all nodes. A selected node 
 | `NoSelect` | Clicking it leaves the selection unchanged and box select skips it. It can still be dragged (alone, when unselected). `SelectNode` and `SelectNodes` still work. |
 | `NoDelete` | `DeleteSelection` keeps it, together with its edges, except edges that are selected or whose other end is deleted. If its parent is deleted it survives with its whole subtree (apart from nodes in it that are selected themselves), re-parented to the nearest surviving ancestor at the same place on screen, in the same undoable change. |
 
+## Helper lines, align and distribute
+
+**Helper lines** are opt-in: set `Editor.HelperLines = true`. While a node or a multi-selection is dragged, the left, center and right (and top, middle, bottom) of its bounding box snap to the same three positions of other nodes, and a 1px line in `Style.HelperLine` is drawn through each position that lines up. The snap distance `HelperLineDistance` (5) and the line width are in screen pixels, so they feel the same at every zoom. A multi-selection snaps as one box.
+
+- **Targets.** Every node in the viewport except the dragged nodes, their descendants and their ancestors.
+- **Precedence.** Each axis is independent: an axis with a target within reach uses it, otherwise it uses `SnapGrid`. `NodeExtent` and `ExtentParent` are applied last; a line is only drawn where the final position really lines up.
+- The snapped position is computed from the pointer, not from the previous step, so moving the pointer past the distance releases the node. The lines disappear when the drag ends or is canceled.
+
+**Align and distribute** work on the selected nodes:
+
+```go
+editor.AlignSelection(mygoflow.AlignLeft) // AlignCenter, AlignRight, AlignTop, AlignMiddle, AlignBottom
+editor.DistributeSelection(mygoflow.DistributeHorizontal) // DistributeVertical
+```
+
+- `AlignSelection` aligns to the bounding box of the nodes it moves (at least two).
+- `DistributeSelection` needs at least three. Nodes are ordered by their centers, the first and last stay, and the others are placed so that the edge-to-edge gaps are equal (negative, an equal overlap, when there is not enough room).
+- Both compute with absolute positions, so nodes in different parents line up on screen. A selected node whose ancestor is also selected travels with it. `NoDrag` nodes neither move nor count. `NodeExtent` and `ExtentParent` limit the result, which can leave a node out of line.
+- Each call is one `ChangeMove` (one undo step, `OnChange` only; the drag callbacks do not fire). They return false, recording nothing, when nothing would move, when there are too few nodes, or when `ReadOnly`.
+
 ## Edge paths, markers, dashes and animation
 
 **Path types.** `Edge.Path` (or the editor-wide `Editor.EdgeType`) selects `EdgeBezier` (default), `EdgeStraight`, `EdgeStep` (orthogonal) or `EdgeSmoothStep` (orthogonal with rounded corners; `Edge.Radius` / `Editor.CornerRadius`, default 8 graph units, so it scales with zoom like everything else in the graph). Every path is built as a polyline, so arc-length midpoints, tangents, sub-paths, hit testing, markers and dashes behave the same for all types. Orthogonal paths leave and enter perpendicular to the port's side. When both ends are left/right ports, three layouts are used: a Z (target ahead), an S that steps out and around (target behind or too close; a same-row reversal drops below instead of doubling back over itself) and a C (both ends on the same side, including self-references). Segments with zero length or that overlap are removed. When either end is a top or bottom port, the path is the best of a small set of candidates with up to three turns between the two perpendicular stubs: it never doubles back, then prefers not to cross the two end nodes, then fewer turns, then shorter length. Labels sit at the arc-length midpoint. The connection-drag preview uses `Editor.EdgeType`. The minimap shows nodes only, so it does not depend on path types.
@@ -328,6 +350,8 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 
 ## Known limitations
 
+- Helper lines apply to node dragging only, not to resizing. They do not suggest equal spacing, and finding targets is O(nodes) on every pointer move.
+- Align and distribute use the measured size of auto-sized nodes; a node that has never been drawn counts with `DefaultWidth`/`DefaultHeight`.
 - Not tested: real trackpad pinch, Windows precision-touchpad scrolling, real Ctrl+wheel and Shift+drag (the headless tester cannot inject them), IME candidate windows, macOS, Linux, mobile, and any interaction in a real window (only static rendering has been checked there).
 - `ZoomSpeed` (default 0.01) has not been tuned against real wheel steps.
 - Edge labels are single-line, cannot be edited in place (use `SetEdgeLabel`), and overlapping labels are not separated. CJK/RTL text has not been tested.

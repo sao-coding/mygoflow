@@ -13,6 +13,7 @@ type Style struct {
 	// NodeBorder：節點 1px 外框；NodeShadow：節點陰影（透明 = 無）；MinimapBorder：minimap 外框。
 	NodeBorder, NodeShadow, MinimapBorder     ui.Color
 	EdgeLabel, EdgeLabelBackground, PortLabel ui.Color
+	HelperLine                                ui.Color // 拖曳時的輔助線；零值 = Selection
 }
 
 // Editor 是節點編輯器。用 NewEditor 建立後常駐於使用者的 app 狀態，
@@ -21,6 +22,11 @@ type Editor struct {
 	Graph    *Graph
 	Viewport *Viewport
 	Style    Style
+
+	// HelperLines：拖曳節點時對齊其他可見節點的邊緣與中線並畫輔助線（預設關）。
+	// HelperLineDistance 是吸附距離（螢幕 px，預設 5；換算圖座標為 /Zoom）。顏色為 Style.HelperLine。
+	HelperLines        bool
+	HelperLineDistance float32
 
 	// Content 在每個「可見」節點的內容區呼叫，可放任意 ui widget。
 	Content func(c *ui.Context, n *Node)
@@ -179,6 +185,7 @@ type Editor struct {
 		dots bool
 	}
 	rz         resizeState
+	helpers    helperState
 	idx        map[ID]int  // lookup 的節點索引
 	missing    map[ID]bool // 本幀查不到的 ID
 	groups     map[ID]bool // 有子節點的節點（最近一次 drawOrder）
@@ -202,6 +209,7 @@ func NewEditor(g *Graph, vp *Viewport) *Editor {
 	e.DefaultWidth, e.DefaultHeight, e.MinNodeWidth = 200, 120, 160
 	e.MinimapSize, e.MinimapCache = [2]float32{180, 120}, true
 	e.AutoPanMargin, e.AutoPanSpeed = 30, 12
+	e.HelperLineDistance = 5
 	e.EdgeLabelSize, e.EdgeLabelMinZoom, e.ArrowSize = 12, 0.4, 10
 	e.EdgeWidth, e.NodeRadius, e.GridDots = 1.75, 6, true
 	e.EdgeType, e.CornerRadius, e.SideHysteresis = EdgeBezier, 8, 24
