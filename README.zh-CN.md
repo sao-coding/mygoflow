@@ -55,6 +55,7 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 - 节点缩放：角落与边缘把手、最小尺寸、可 undo/redo
 - 全局节点范围限制，以及逐节点的 `NoDrag` / `NoSelect` / `NoDelete`
 - 多选（Shift/Ctrl 点击、框选）、群组拖拽、Delete 删除
+- 复制、剪切、粘贴、创建副本（Ctrl/Cmd+C、X、V、D），自动分配新 ID，每次一步撤销（进程内剪贴板）
 - 可逆的 `Change` 变更流（`OnChange`）和可选的 `History`（undo/redo）
 - 网格吸附、minimap、背景网格、视口裁剪（可处理数千节点）
 

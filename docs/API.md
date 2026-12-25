@@ -91,6 +91,8 @@ func (e *Editor) View(c *ui.Context) // call every frame; fills its parent
 | `Content func(c, n)` | Renders the body of a node. Any `ui` widget works. |
 | `EdgeContent func(c, edge)`, `HasEdgeContent func(edge) bool` | Widgets on edges (see "Edge widgets"). |
 | `History *History` | Enables undo/redo shortcuts. |
+| `Clipboard *Clipboard` | What `Copy`, `Cut` and `Paste` use; nil = one private to this editor. Share one to copy between editors, see "Copy and paste". |
+| `CloneData func(any) any` | Copies `Node.Data` for copies; unset = the same value (shallow). |
 | `CanConnect` | Connection validator. |
 | `InitEdge func(*Edge)` | Sets defaults (label, arrow) on new connections. |
 | `MinZoom`, `MaxZoom`, `ZoomSpeed` | Zoom limits and wheel sensitivity. |
@@ -150,6 +152,7 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 
 - Selection: `Selection()`, `SelectNode`, `SelectEdge`, `SelectNodes`, `ToggleNode`, `ToggleEdge`, `ClearSelection`, `DeleteSelection`
 - History: `Undo()`, `Redo()`, `ApplyChange(c)`
+- Clipboard: `Copy()`, `Cut()`, `Paste()`, `Duplicate()`, each reporting whether it did anything, see "Copy and paste"
 - Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
 - Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
@@ -191,10 +194,45 @@ Deleting a selection is committed as a single `Batch` (edges first, then nodes).
 | Connect | Drag from any port, output to input or input to output. Releasing within `PortSnap/Zoom` of a port of the opposite kind connects |
 | Reconnect | Select an edge (its endpoints show ring handles), then drag an endpoint to another port. Releasing on empty space calls `OnEdgeDropped` |
 | Delete | Delete / Backspace. Removes selected nodes with their edges |
+| Copy, cut, paste, duplicate | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D (Cmd on macOS), and the Copy / Cut / Paste menu commands |
 | Undo / redo | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (Cmd on macOS). Needs `Editor.History` |
 | Minimap | `Minimap = true`. Click or drag to move the viewport center |
 
 Clicking on a node's body focuses the node (so Delete works) without stealing focus from widgets inside it.
+
+## Copy and paste
+
+```go
+func (e *Editor) Copy() bool
+func (e *Editor) Cut() bool
+func (e *Editor) Paste() bool
+func (e *Editor) Duplicate() bool
+
+type Clipboard struct{ /* opaque */ } // zero value is ready; methods: Empty(), Clear()
+```
+
+**What is copied.** The selected nodes, all their descendants, and the edges whose two ends are both among those nodes (selected or not). Selected edges alone are not copied: `Copy`, `Cut` and `Duplicate` then return false and leave the clipboard as it was. The clipboard holds a snapshot, so later edits to or deletion of the originals do not change what is pasted.
+
+**Paste and duplicate** give every node and edge a new ID (`a` becomes `a-2`, then `a-3`; edges get the next `eN`), remap edge ends and parent IDs, append parents before their children, offset the result by 20 graph units (rounded up to a multiple of `SnapGrid`) and select it. Each further paste of the same content moves one more step. They are one undoable `Change` and fire only `OnChange` and `OnSelectionChange`, not `OnConnect`. `Duplicate` does not touch the clipboard.
+
+**Child nodes.** A node copied together with its parent keeps its relative position under the new parent. A child copied without its parent goes back into the original parent, keeping its relative position (plus the offset), if that same `*Node` is still in the graph. Otherwise (the parent was deleted, the graph was reloaded, or the paste is into another graph) it becomes a root node at the absolute position it had when copied (plus the offset). `ExtentParent` and `NodeExtent` apply to where it lands.
+
+**Cut** is a copy of what `DeleteSelection` would remove, followed by `DeleteSelection`. `NoDelete` nodes stay and are not put on the clipboard. When there is no node to remove, nothing happens, so selected edges stay too.
+
+**ReadOnly** disables `Cut`, `Paste` and `Duplicate`; `Copy` still works.
+
+**Cloning data.** `Inputs`, `Outputs` and `Style` are always copied. `Data` is yours: `Editor.CloneData` is called for non-nil `Data` when copying and again for every paste. Without it the value is assigned as is, a shallow copy: a pointer, map or slice is shared between the original and all copies.
+
+```go
+editor.CloneData = func(d any) any {
+    c := *d.(*MyData)
+    return &c
+}
+```
+
+**Shortcuts** work while the canvas or a node has the focus. A focused text input inside a node keeps Ctrl/Cmd+C, X and V for its text, and Ctrl/Cmd+D does nothing to nodes.
+
+**The clipboard is in memory only.** `Data` is `any` and cannot be serialized reliably, so nothing is written to the system clipboard and nothing can be pasted into another process. Editors in one process share content when they point to the same `Clipboard`; the pasting editor's `CloneData` is used then.
 
 ## Rendering notes
 
@@ -335,6 +373,7 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - Orthogonal routing only considers the two end nodes: step and smooth-step paths can cross other nodes in between (and, between two left/right ports, the end nodes themselves in tight layouts). Self-references between opposite edges (for example bottom to top) run across the node.
 - The tip of a marker or arrow can only attach where the path is longer than the marker; very short edges draw none.
 - There is no port type system; use `CanConnect`.
+- The clipboard does not cross processes (see "Copy and paste"). Pasted edges are not checked with `CanConnect`, which matters when editors with different rules share a clipboard. Paste does not follow the pointer.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.
 - `GridCache` looks blurry at fractional pan offsets and on high-DPI displays, so it is off by default.
