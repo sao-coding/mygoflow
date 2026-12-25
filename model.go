@@ -13,14 +13,17 @@ type ID string
 type PortSide uint8
 
 const (
-	SideAuto  PortSide = iota // 預設：Inputs 在左、Outputs 在右
-	SideLeft                  // 左緣（邊從此埠向左伸出）
-	SideRight                 // 右緣（邊從此埠向右伸出）
-	SideBoth                  // 左右皆可：每條邊依「另一端節點的相對位置」自動選較近的一側（帶遲滯，拖曳時不閃爍）
+	SideAuto   PortSide = iota // 預設：Inputs 在左、Outputs 在右
+	SideLeft                   // 左緣（邊從此埠向左伸出）
+	SideRight                  // 右緣（邊從此埠向右伸出）
+	SideBoth                   // 左右皆可：每條邊依「另一端節點的相對位置」自動選較近的一側（帶遲滯，拖曳時不閃爍）
+	SideTop                    // 上緣（邊從此埠向上伸出）
+	SideBottom                 // 下緣（邊從此埠向下伸出）
+	SideAll                    // 四邊皆可：同 SideBoth 的自動選邊，但候選包含上下緣
 )
 
-// Port 是節點上的連接埠。Inputs 畫在左側、Outputs 畫在右側，沿節點高度等距排列。
-// Label 目前僅保留（尚未繪製）。
+// Port 是節點上的連接埠。預設 Inputs 畫在左側、Outputs 畫在右側，沿節點高度等距排列；
+// Side 可改放到上下緣（沿節點寬度等距排列）。上下緣埠的 Label 不繪製。
 type Port struct {
 	ID    string
 	Label string
@@ -31,6 +34,8 @@ type Port struct {
 	// Y > 0：埠固定在「距節點頂端 Y（圖單位）」處，不再依等距/列式排版；用於把埠對齊到節點內容中的某一列
 	// （例如資料表的欄位）。Y 通常 = HeaderHeight + BodyPadding + 列索引*列高 + 列高/2，與內容的 layout 一致。
 	Y float32
+	// X > 0：上/下緣的埠固定在「距節點左緣 X（圖單位）」處，不再等距排列。左右緣忽略 X，上下緣忽略 Y。
+	X float32
 	// Hidden：不畫圓點、不可拖曳，但邊仍連到它的位置（唯讀圖表中只顯示有連線的埠時使用）。
 	Hidden bool
 }

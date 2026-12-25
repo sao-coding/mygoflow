@@ -118,11 +118,14 @@ func (q poly) path(ox, oy float32) *ui.Path {
 
 // ---- 路徑建構 ----
 
-// routeParams 是建構路徑需要的設定。da/db 是兩端埠的出入方向：+1 = 向右伸出、-1 = 向左伸出。
+// routeParams 是建構路徑需要的設定。(da,day) 與 (db,dby) 是兩端埠向外的單位法向量：
+// 右 = (1,0)、左 = (-1,0)、上 = (0,-1)、下 = (0,1)。
 type routeParams struct {
 	typ        EdgeType
 	ax, ay, da float32
 	bx, by, db float32
+	day, dby   float32
+	ar, br     [4]float32 // 兩端節點外框 {x0,y0,x1,y1}，供含上下緣埠的正交路徑繞開；零值 = 未知
 	radius     float32
 	zoom       float32
 }
@@ -143,12 +146,22 @@ func buildRoute(r routeParams) poly {
 
 // bezierPoly：三次貝茲，控制點沿各埠的出入方向伸出；取樣密度依螢幕上的長度（約每 5 螢幕 px 一點）。
 func bezierPoly(r routeParams) poly {
-	dx := max(40, float32(math.Abs(float64(r.bx-r.ax)))/2)
-	if r.da == r.db { // 兩端同側（含自我參照）：要繞出去再繞回來，伸出量隨垂直距離加大
-		dx = max(dx, 40+float32(math.Abs(float64(r.by-r.ay)))*0.25)
+	w, h := float32(math.Abs(float64(r.bx-r.ax))), float32(math.Abs(float64(r.by-r.ay)))
+	same := r.da == r.db && r.day == r.dby
+	reach := func(vertical bool) float32 { // 控制點沿法向量伸出的長度，依該端的軸向
+		along, across := w, h
+		if vertical {
+			along, across = h, w
+		}
+		l := max(40, along/2)
+		if same { // 兩端同側（含自我參照）：要繞出去再繞回來，伸出量隨側向距離加大
+			l = max(l, 40+across*0.25)
+		}
+		return l
 	}
-	c1x, c1y, c2x, c2y := r.ax+r.da*dx, r.ay, r.bx+r.db*dx, r.by
-	approx := float32(math.Hypot(float64(r.bx-r.ax), float64(r.by-r.ay))) + 2*dx
+	la, lb := reach(r.day != 0), reach(r.dby != 0)
+	c1x, c1y, c2x, c2y := r.ax+r.da*la, r.ay+r.day*la, r.bx+r.db*lb, r.by+r.dby*lb
+	approx := float32(math.Hypot(float64(r.bx-r.ax), float64(r.by-r.ay))) + la + lb
 	n := int(min(max(approx*max(r.zoom, 0.05)/5, 24), 400))
 	pts := make([]pt, 0, n+1)
 	for i := 0; i <= n; i++ {
@@ -168,6 +181,9 @@ func bezierPoly(r routeParams) poly {
 //   - 相向但目標在後方（逆向/太近）：先走出 stub，繞到上下之間的水平線，再繞回（S 形）；
 //   - 兩端同側（含自我參照）：向外走到共同的 x，垂直連接（C 形）。
 func orthogonal(r routeParams) []pt {
+	if r.day != 0 || r.dby != 0 {
+		return orthogonalFree(r)
+	}
 	ts, te := r.da, -r.db // 起點行進方向、終點行進方向（水平）
 	ex, nx := r.ax+ts*stubLen, r.bx-te*stubLen
 	var pts []pt

@@ -469,7 +469,11 @@ func (e *Editor) overNode(gx, gy float32) bool {
 	for _, n := range e.Graph.Nodes {
 		w, h := e.NodeSize(n)
 		x, y := e.abs(n)
-		if gx >= x-m && gx <= x+w+m && gy >= y && gy <= y+h {
+		my := float32(0)
+		if hasVerticalPorts(n) {
+			my = m // 上下緣的埠圓點也突出在節點外
+		}
+		if gx >= x-m && gx <= x+w+m && gy >= y-my && gy <= y+h+my {
 			if !e.groups[n.ID] {
 				return true
 			}
@@ -564,24 +568,12 @@ func (e *Editor) handleCanvas(ev ui.InputEvent) bool {
 		if e.overNode(gx, gy) {
 			return false
 		}
-		multi := ev.Mods&(ui.Shift|ui.Ctrl) != 0
 		ed := e.labelAt(ev.X, ev.Y) // 標籤 pill（螢幕空間）優先於曲線命中
 		if ed == nil {
 			ed = e.hitEdge(gx, gy)
 		}
 		if ed != nil {
-			if multi {
-				e.ToggleEdge(ed.ID)
-			} else if !e.sel.HasEdge(ed.ID) || len(e.sel.Edges)+len(e.sel.Nodes) > 1 {
-				e.SelectEdge(ed.ID)
-			}
-			if ev.Clicks >= 2 {
-				if e.OnEdgeDoubleClick != nil {
-					e.OnEdgeDoubleClick(ed)
-				}
-			} else if e.OnEdgeClick != nil {
-				e.OnEdgeClick(ed)
-			}
+			e.clickEdge(ed, ev.Mods, ev.Clicks)
 			return true
 		}
 		if ev.Mods&ui.Shift != 0 { // Shift+拖曳空白處：框選（Shift+Ctrl = 加選）

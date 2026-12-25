@@ -25,6 +25,11 @@ type Editor struct {
 	// Content 在每個「可見」節點的內容區呼叫，可放任意 ui widget。
 	Content func(c *ui.Context, n *Node)
 
+	// EdgeContent 非 nil 時，在邊路徑的弧長中點掛上任意 widget（螢幕大小，不隨 zoom 縮放），取代該邊的文字 pill；
+	// 按在非互動部分等同點擊邊。HasEdgeContent 決定哪些邊有 widget（nil = 全部），其餘邊照常畫 Label。
+	EdgeContent    func(c *ui.Context, ed *Edge)
+	HasEdgeContent func(ed *Edge) bool
+
 	MinZoom, MaxZoom float32 // 預設 0.2 / 4
 	ZoomSpeed        float32 // Ctrl+滾輪：factor = exp(-DY*ZoomSpeed)，預設 0.01
 	HeaderHeight     float32 // 節點標題列高（圖單位），預設 28
@@ -182,6 +187,7 @@ type Editor struct {
 	labelRects map[ID]ui.Rect       // 上一次繪製的邊標籤 pill（畫布局部座標），供點擊命中
 	sideChoice map[sideKey]PortSide // SideBoth 埠每條邊上一次選的側（遲滯用）
 	used       map[useKey]bool      // 本幀被邊使用的埠側
+	widgets    edgeWidgetState      // EdgeContent 的狀態
 }
 
 // NewEditor 建立編輯器。vp 的 Zoom 為 0 時視為 1。
@@ -299,15 +305,15 @@ func (e *Editor) NodeSize(n *Node) (w, h float32) {
 	return
 }
 
-// hasPortLabels 回報節點是否有任一埠帶 Label（啟用列式埠排版）。
+// hasPortLabels 回報節點是否有任一左右緣埠帶 Label（啟用列式埠排版）。
 func hasPortLabels(n *Node) bool {
 	for _, p := range n.Inputs {
-		if p.Label != "" {
+		if p.Label != "" && !verticalSide(p.Side) {
 			return true
 		}
 	}
 	for _, p := range n.Outputs {
-		if p.Label != "" {
+		if p.Label != "" && !verticalSide(p.Side) {
 			return true
 		}
 	}
@@ -399,11 +405,13 @@ func (e *Editor) View(c *ui.Context) {
 		e.origin = [2]float32{b.X, b.Y}
 	}
 	outer.Children(func() {
-		world := ui.Box(c).Fill().Transform(e.transform()).TransformOrigin(0, 0)
+		clear(e.missing)
+		e.edgeWidgets(c, false) // 在 world 之前：畫在節點之下
+		// PassThrough：world 的空白處不擋住下面的邊 widget（節點仍照常命中）。
+		world := ui.Box(c).Key("world").Fill().Transform(e.transform()).TransformOrigin(0, 0).PassThrough()
 		world.DrawOver(e.drawHandles)
 		world.Children(func() {
 			e.built = 0
-			clear(e.missing)
 			e.markUsed() // 先算出每條邊用的埠側（SideBoth 埠據此決定畫哪一側的圓點）
 			for _, n := range e.drawOrder() {
 				w, h := e.NodeSize(n)
@@ -415,6 +423,7 @@ func (e *Editor) View(c *ui.Context) {
 				e.nodeView(c, n)
 			}
 		})
+		e.edgeWidgets(c, true) // 群組內的邊：畫在節點之上
 		if e.Minimap && e.size[0] > 0 {
 			e.minimapView(c)
 		}

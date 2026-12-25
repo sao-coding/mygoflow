@@ -46,9 +46,10 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 
 - Pan (drag, scroll), zoom (pinch, Ctrl+wheel; cursor-anchored, clamped), `FitView`
 - Real widgets inside nodes (Button, TextInput, ...); node size auto-fits its content or is fixed
+- Real widgets on edges (`Editor.EdgeContent`), such as a delete or insert button at the path midpoint
 - Edge path types (bezier, straight, step, smooth step), drag-to-connect (including reverse), connection validation, edge reconnecting, edge selection, self-references
 - Dashed and animated edges, edge labels, arrowheads and ER cardinality markers (one / many / zero-or-one / zero-or-many), port labels
-- Ports anchored to rows of your content, with automatic left/right side selection
+- Ports on any of the four node edges (top/bottom for vertical layouts), anchored to rows of your content, with automatic side selection (left/right or all four)
 - Clean default node cards (dark and light styles), a `NodeStyle` for per-editor and per-node styling, and custom node types (`Editor.NodeTypes`) where you draw the whole card
 - Sub flows: child nodes with parent-relative positions, nesting, `ExtentParent`, delete and undo of whole groups
 - Node resizing with corner and edge handles, minimum size, undo/redo

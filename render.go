@@ -39,13 +39,6 @@ func portSide(p Port, out bool) PortSide {
 	return SideLeft
 }
 
-func sideDir(s PortSide) float32 {
-	if s == SideLeft {
-		return -1
-	}
-	return 1
-}
-
 // headerH 是標題列佔用的高度（HeaderNone = 0）。列式埠與預設埠位置都從它之後開始。
 func (e *Editor) headerH(n *Node) float32 {
 	if e.styleOf(n).header == HeaderNone {
@@ -60,6 +53,17 @@ func (e *Editor) portPosSide(n *Node, out bool, i int, side PortSide) (float32, 
 	ports := portList(n, out)
 	nx, ny := e.abs(n)
 	x := nx
+	if verticalSide(side) {
+		dx := ports[i].X
+		if dx <= 0 {
+			k, cnt := edgeSlot(n, out, i, side)
+			dx = w * float32(k+1) / float32(cnt+1)
+		}
+		if side == SideTop {
+			return x + dx, ny
+		}
+		return x + dx, ny + h
+	}
 	if side == SideRight {
 		x = nx + w
 	}
@@ -67,16 +71,17 @@ func (e *Editor) portPosSide(n *Node, out bool, i int, side PortSide) (float32, 
 		return x, ny + ports[i].Y
 	}
 	hh := e.headerH(n)
+	k, cnt := sideSlot(ports, i)
 	if hasPortLabels(n) { // 列式：不依賴量測高度，位置由 layout 規則直接決定
-		return x, ny + hh + e.PortRowHeight*(float32(i)+0.5)
+		return x, ny + hh + e.PortRowHeight*(float32(k)+0.5)
 	}
-	return x, ny + hh + (h-hh)*float32(i+1)/float32(len(ports)+1)
+	return x, ny + hh + (h-hh)*float32(k+1)/float32(cnt+1)
 }
 
-// portPos 回傳埠的預設位置（SideBoth 以右側計；有邊連著時實際位置由 edgeRoute 依邊決定）。
+// portPos 回傳埠的預設位置（SideBoth/SideAll 以右側計；有邊連著時實際位置由 edgeRoute 依邊決定）。
 func (e *Editor) portPos(n *Node, out bool, i int) (float32, float32) {
 	s := portSide(portList(n, out)[i], out)
-	if s == SideBoth {
+	if s == SideBoth || s == SideAll {
 		s = SideRight
 	}
 	return e.portPosSide(n, out, i, s)
@@ -84,24 +89,30 @@ func (e *Editor) portPos(n *Node, out bool, i int) (float32, float32) {
 
 // resolveSide 決定一條邊在某個埠上實際使用的邊。SideBoth：依「另一端節點中心」相對於本節點中心的水平位置選較近的一側；
 // 兩個中心水平相差在 ±SideHysteresis 內時沿用上一次的選擇（拖曳時不會在邊界附近閃爍），沒有上一次就取右側。
+// SideAll：同樣的遲滯，但四邊皆為候選（見 autoSide）。
 func (e *Editor) resolveSide(key sideKey, p Port, out bool, n, m *Node) PortSide {
 	s := portSide(p, out)
-	if s != SideBoth {
+	if s != SideBoth && s != SideAll {
 		return s
 	}
 	prev, had := e.sideChoice[key]
 	if n == m {
 		if !had {
 			prev = SideRight
+			if s == SideAll {
+				prev = SideTop // 上緣的輸入/輸出埠一定錯開；左右緣可能重合成零長度
+			}
 		}
 		e.sideChoice[key] = prev
 		return prev
 	}
-	nw, _ := e.NodeSize(n)
-	mw, _ := e.NodeSize(m)
-	nx, _ := e.abs(n)
-	mx, _ := e.abs(m)
-	dx := (mx + mw/2) - (nx + nw/2)
+	a, b := e.nodeRect(n), e.nodeRect(m)
+	if s == SideAll {
+		s = autoSide(a, b, prev, had, e.SideHysteresis)
+		e.sideChoice[key] = s
+		return s
+	}
+	dx := (b[0]+b[2])/2 - (a[0]+a[2])/2
 	switch {
 	case dx > e.SideHysteresis:
 		s = SideRight
@@ -149,7 +160,10 @@ func (e *Editor) edgeRoute(ed *Edge) (r route, ok bool) {
 	if radius == 0 {
 		radius = e.CornerRadius
 	}
-	q := buildRoute(routeParams{typ: typ, ax: ax, ay: ay, da: sideDir(sf), bx: bx, by: by, db: sideDir(st), radius: radius, zoom: e.Viewport.Zoom})
+	rp := routeParams{typ: typ, ax: ax, ay: ay, bx: bx, by: by, radius: radius, zoom: e.Viewport.Zoom, ar: e.nodeRect(f), br: e.nodeRect(t)}
+	rp.da, rp.day = sideVec(sf)
+	rp.db, rp.dby = sideVec(st)
+	q := buildRoute(rp)
 	r = route{q: q, gs: e.PortRadius, ge: e.PortRadius, fromSide: sf, toSide: st, fi: i, ti: j, from: f, to: t}
 	if pf.Hidden {
 		r.gs = 0
@@ -169,7 +183,7 @@ func (e *Editor) edgeEnds(ed *Edge) (ax, ay, bx, by float32, ok bool) {
 	return r.q.start().x, r.q.start().y, r.q.end().x, r.q.end().y, true
 }
 
-// markUsed 重新計算所有邊使用的埠側（供 SideBoth 埠決定要畫哪一側的圓點）。每次 build 呼叫。
+// markUsed 重新計算所有邊使用的埠側（供 SideBoth/SideAll 埠決定要畫哪一側的圓點）。每次 build 呼叫。
 func (e *Editor) markUsed() {
 	clear(e.used)
 	for _, ed := range e.Graph.Edges {
@@ -180,15 +194,21 @@ func (e *Editor) markUsed() {
 	}
 }
 
-// portSides 回傳一個埠要畫（也可操作）的側。SideBoth：有邊連著的側；非唯讀時兩側都有（才能從任一側拖曳連線）。
+// portSides 回傳一個埠要畫（也可操作）的側。SideBoth/SideAll：有邊連著的側；非唯讀時所有候選側都有（才能從任一側拖曳連線）。
 func (e *Editor) portSides(n *Node, out bool, i int) []PortSide {
 	p := portList(n, out)[i]
 	s := portSide(p, out)
-	if s != SideBoth {
+	var cand []PortSide
+	switch s {
+	case SideBoth:
+		cand = []PortSide{SideLeft, SideRight}
+	case SideAll:
+		cand = []PortSide{SideLeft, SideRight, SideTop, SideBottom}
+	default:
 		return []PortSide{s}
 	}
 	var res []PortSide
-	for _, sd := range []PortSide{SideLeft, SideRight} {
+	for _, sd := range cand {
 		if !e.ReadOnly || e.used[useKey{n.ID, out, p.ID, sd}] {
 			res = append(res, sd)
 		}
@@ -268,7 +288,7 @@ func (e *Editor) draw(p *ui.Painter, r ui.Rect) {
 			if e.strokeEdge(p, ed, rt, col, e.sel.HasEdge(ed.ID), r) {
 				animated = true
 			}
-			if ed.Label != "" {
+			if ed.Label != "" && !e.hasEdgeContent(ed) {
 				labeled = append(labeled, labelItem{ed, rt.q, col})
 			}
 		}
@@ -319,21 +339,25 @@ func (e *Editor) drawPreview(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	side := portSide(portList(f, out)[i], out)
-	if side == SideBoth { // 預覽：依游標在固定端節點的左或右決定從哪側出
-		w, _ := e.NodeSize(f)
+	rc := e.nodeRect(f)
+	switch side { // 預覽：依游標相對固定端節點的位置決定從哪側出
+	case SideBoth:
 		side = SideRight
-		x, _ := e.abs(f)
-		if e.conn.x < x+w/2 {
+		if e.conn.x < (rc[0]+rc[2])/2 {
 			side = SideLeft
 		}
+	case SideAll:
+		side = autoSide(rc, [4]float32{e.conn.x, e.conn.y, e.conn.x, e.conn.y}, SideAuto, false, 0)
 	}
 	fx, fy := e.portPosSide(f, out, i, side)
-	d := sideDir(side)
+	dx, dy := sideVec(side)
 	rp := routeParams{typ: e.EdgeType, radius: e.CornerRadius, zoom: e.Viewport.Zoom}
-	if out {
-		rp.ax, rp.ay, rp.da, rp.bx, rp.by, rp.db = fx, fy, d, e.conn.x, e.conn.y, -d
+	if out { // 游標端的法向量與固定端相反
+		rp.ax, rp.ay, rp.da, rp.day, rp.bx, rp.by, rp.db, rp.dby = fx, fy, dx, dy, e.conn.x, e.conn.y, -dx, -dy
+		rp.ar = rc
 	} else {
-		rp.ax, rp.ay, rp.da, rp.bx, rp.by, rp.db = e.conn.x, e.conn.y, -d, fx, fy, d
+		rp.ax, rp.ay, rp.da, rp.day, rp.bx, rp.by, rp.db, rp.dby = e.conn.x, e.conn.y, -dx, -dy, fx, fy, dx, dy
+		rp.br = rc
 	}
 	if rp.typ == EdgeDefault {
 		rp.typ = EdgeBezier
@@ -746,25 +770,26 @@ func (e *Editor) onPort(n *Node, lx, ly float32) bool {
 // portRows 建立列式埠標籤：每列固定 PortRowHeight，左為輸入標籤、右為輸出標籤。
 // 埠圓點本身仍由 port() 以 portPos 的位置（列中央）絕對定位。
 func (e *Editor) portRows(c *ui.Context, n *Node) {
-	rows := max(len(n.Inputs), len(n.Outputs))
+	in, out := horizontalPorts(n.Inputs), horizontalPorts(n.Outputs) // 上下緣埠不佔列
+	rows := max(len(in), len(out))
 	st := e.Style
-	label := func(ports []Port, i int) {
-		if i < len(ports) && ports[i].Label != "" {
-			ui.Text(c, ports[i].Label).FontSize(e.PortLabelSize).TextColor(st.PortLabel)
+	label := func(ports []Port, idx []int, i int) {
+		if i < len(idx) && ports[idx[i]].Label != "" {
+			ui.Text(c, ports[idx[i]].Label).FontSize(e.PortLabelSize).TextColor(st.PortLabel)
 		}
 	}
 	ui.Column(c).FillWidth().Children(func() {
 		for i := 0; i < rows; i++ {
 			ui.Row(c).FillWidth().Height(e.PortRowHeight).AlignItems(ui.Center).PaddingX(12).Children(func() {
-				label(n.Inputs, i)
+				label(n.Inputs, in, i)
 				ui.Box(c).Grow(1).MinWidth(16)
-				label(n.Outputs, i)
+				label(n.Outputs, out, i)
 			})
 		}
 	})
 }
 
-// EdgeEndpoints 回傳邊兩端的位置（圖座標），已套用 SideBoth 依相對位置選定的側與埠的 Y。找不到邊/埠時 ok = false。
+// EdgeEndpoints 回傳邊兩端的位置（圖座標），已套用 SideBoth/SideAll 依相對位置選定的側與埠的 X/Y。找不到邊/埠時 ok = false。
 func (e *Editor) EdgeEndpoints(id ID) (x0, y0, x1, y1 float32, ok bool) {
 	ed := e.Graph.Edge(id)
 	if ed == nil {
