@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.2](https://github.com/sao-coding/mygoflow/compare/v0.2.1...v0.2.2) (2026-12-26)
+
+
+### Features
+
+* sub flows, node resizer, node extent and per-node flags ([#12](https://github.com/sao-coding/mygoflow/issues/12)) ([15ef518](https://github.com/sao-coding/mygoflow/commit/15ef518d5c326bffdd2841fad99d14746af3aa2b)), closes [#9](https://github.com/sao-coding/mygoflow/issues/9)
+* top/bottom port sides and widget edge labels ([#13](https://github.com/sao-coding/mygoflow/issues/13)) ([fac1451](https://github.com/sao-coding/mygoflow/commit/fac1451c76f4c2e3f49be4971131a9ae2f6ea928)), closes [#8](https://github.com/sao-coding/mygoflow/issues/8)
+* viewport transitions, node toolbar, panels and controls ([#14](https://github.com/sao-coding/mygoflow/issues/14)) ([2b5533d](https://github.com/sao-coding/mygoflow/commit/2b5533db03123fa3d329927a19793f527c837f25))
+
 ## [0.2.1](https://github.com/sao-coding/mygoflow/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 
