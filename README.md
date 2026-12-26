@@ -45,6 +45,8 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 ## Features
 
 - Pan (drag, scroll), zoom (pinch, Ctrl+wheel; cursor-anchored, clamped), `FitView`
+- Viewport control with optional animation (`FitViewNodes`, `CenterOnNode`, `SetCenter`, `FitBounds`), a translate extent, and a node toolbar
+- Panels for your own widgets on the canvas, and built-in controls (zoom, fit view, lock)
 - Real widgets inside nodes (Button, TextInput, ...); node size auto-fits its content or is fixed
 - Real widgets on edges (`Editor.EdgeContent`), such as a delete or insert button at the path midpoint
 - Edge path types (bezier, straight, step, smooth step), drag-to-connect (including reverse), connection validation, edge reconnecting, edge selection, self-references

@@ -153,10 +153,73 @@ Undo and redo fire only `OnChange`, not the interaction callbacks.
 - Sub flows: `SetParent(id, parent)` (reversible; `parent` empty detaches)
 - Edge removal: `RemoveEdge(id) bool` deletes one edge, records it in `History`, fires `OnEdgeRemoved` and `OnChange`, and returns false when `ReadOnly` or the edge does not exist.
 - Edge editing: `SetEdgeLabel`, `SetEdgeArrow`, `SetEdgePath`, `SetEdgeMarkers`, `SetEdgeDash`, `SetEdgeAnimated` (all reversible and recorded). `EdgeEndpoints(id)` returns an edge end points in graph coordinates, after side selection and row anchoring.
-- Viewport: `FitView(pad)`, `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
+- Viewport: `FitView(pad)`, `FitViewNodes(ids, pad)`, `FitBounds(rect, pad)`, `CenterOnNode(id)`, `SetCenter(x, y, zoom)`, `Transition(d)` (animated forms, see "Viewport control"), `ZoomBy(factor)` (anchored at canvas center), `CanvasSize()`
 - Geometry: `NodeSize(n)`, `NodesBounds(ids)`, `ScreenToGraph`, `GraphToScreen`, `Origin()`, `BuiltNodes()`
 
 `ScreenToGraph` and `GraphToScreen` use canvas-local coordinates. `Origin()` is the canvas's top-left in window coordinates; add it to convert.
+
+## Viewport control
+
+```go
+editor.FitView(48)                        // instant
+editor.FitViewNodes([]mygoflow.ID{"a"}, 48)
+editor.FitBounds(ui.Rect{X: 0, Y: 0, W: 800, H: 600}, 16) // graph coordinates
+editor.CenterOnNode("a")                  // keeps the zoom
+editor.SetCenter(100, 200, 1.5)           // zoom <= 0 keeps the current zoom
+
+// The same five calls, animated:
+editor.Transition(300 * time.Millisecond).FitView(48)
+```
+
+All of them do nothing until the canvas has been measured, and clamp the zoom to `MinZoom`/`MaxZoom`. The duration is carried by `Transition` rather than added to the method signatures, so existing code (including `FitView` stored as a `func(float32)` value) keeps compiling.
+
+A transition eases in and out, interpolating the graph point at the canvas center linearly and the zoom logarithmically, and ends exactly on the target. It rebuilds the view and calls `OnViewportChange` on every step, and asks for frames only while it runs. It starts on the first frame after the call. It is cancelled by a user pan or zoom (pressing on empty canvas, scroll, pinch, Ctrl+scroll), minimap input, auto-pan, `ZoomBy`, another viewport call, or a direct write to `Viewport`.
+
+**Translate extent.** `Editor.TranslateExtent` (a `ui.Rect` in graph coordinates; zero width or height = no limit) keeps the visible area inside the rectangle. It applies to every change the editor makes: drag pan, scroll, zoom, minimap, auto-pan, the calls above and each animation step, and again when the canvas size or the extent changes. On an axis where the visible area is larger than the extent, the extent is centered. It does not limit zoom (use `MinZoom`), and a value you write to `Viewport` yourself is left alone until the next of those changes.
+
+## Node toolbar
+
+```go
+editor.NodeToolbar = func(c *ui.Context, n *mygoflow.Node) {
+    if ui.Button(c, "Delete").Clicked() {
+        editor.DeleteSelection()
+    }
+}
+editor.NodeToolbarPosition = mygoflow.ToolbarTop // ToolbarBottom, ToolbarLeft, ToolbarRight
+editor.NodeToolbarOffset = 8                     // gap to the node, screen px
+```
+
+Shown beside the node when exactly one node is selected. Its widgets keep a constant screen size and follow pan, zoom and dragging. They are laid out in a row. Pressing, dragging or scrolling on the toolbar never reaches the canvas, nodes or edges beneath.
+
+## Panels and controls
+
+`Editor.Overlay` runs on every `View`, above nodes and edges; call `editor.Panel(c, pos, fn)` inside it to put any widgets at a fixed screen position:
+
+```go
+editor.Overlay = func(c *ui.Context) {
+    editor.Panel(c, mygoflow.PanelTopRight, func() {
+        if ui.Button(c, "Save").Clicked() {
+            save()
+        }
+    })
+}
+```
+
+Positions: `PanelTopLeft`, `PanelTopCenter`, `PanelTopRight`, `PanelBottomLeft`, `PanelBottomCenter`, `PanelBottomRight`, `PanelLeftCenter`, `PanelRightCenter`, 12 px from the edges. `Panel` returns the panel element (a column) so you can style it; it has no look of its own. Pressing, dragging, right-clicking or scrolling on a panel never reaches the canvas, nodes or edges beneath, while the canvas around it works as usual. Panels at the same position overlap. `PanelBottomRight` sits above the minimap when it is on.
+
+As with widgets inside nodes, a button that takes the keyboard focus also takes it from the canvas, so Delete and Undo wait for the next click on the canvas. Call `KeepFocus()` on the panel (or on a button) to leave the focus where it is; do not do that on a panel containing a text field.
+
+**Controls.** `Editor.Controls = true` adds Zoom In, Zoom Out, Fit View and Lock buttons (named "Zoom in", "Zoom out", "Fit view", "Lock" / "Unlock" for screen readers and tooltips). They use `Style` colors, keep the keyboard focus where it is, and the zoom buttons are disabled at `MinZoom` / `MaxZoom`.
+
+| Field | Meaning |
+|---|---|
+| `ControlsPosition` | A `PanelPosition`; default `PanelBottomLeft` |
+| `ControlsHorizontal` | A row instead of a column |
+| `ControlsHideZoom`, `ControlsHideFitView`, `ControlsHideLock` | Leave buttons out |
+| `ControlsFitPadding` | Padding used by Fit View, default 40 screen px |
+| `OnLockChange(locked)` | Called after the user presses Lock / Unlock |
+
+Lock toggles `ReadOnly`: no connecting, reconnecting or deleting, but nodes can still be moved and selected, and pan and zoom keep working.
 
 ## Changes and history
 
@@ -337,5 +400,6 @@ editor.NodeTypes = map[string]mygoflow.NodeRenderer{
 - There is no port type system; use `CanConnect`.
 - Edge hit testing is O(edges) per click, with a bounding-box pre-filter. Thousands of edges and real GPU frame times have not been measured.
 - The minimap ignores zoom gestures over it.
+- Panels and the node toolbar block presses that start on them; a connection or node drag that starts elsewhere and is released over one still acts on what is beneath.
 - `GridCache` looks blurry at fractional pan offsets and on high-DPI displays, so it is off by default.
 - MyGo v0.10.0 is 0.x; its API may change.

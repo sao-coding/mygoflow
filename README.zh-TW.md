@@ -45,6 +45,8 @@ content := ui.View(func(c *ui.Context) { editor.View(c) })
 ## 功能
 
 - 平移（拖曳、捲動）、縮放（pinch、Ctrl+滾輪；以游標為錨點、有上下限）、`FitView`
+- 視口控制，可帶動畫（`FitViewNodes`、`CenterOnNode`、`SetCenter`、`FitBounds`）、平移範圍限制、節點工具列
+- 畫布上的浮層面板（Panel，可放任意 widget）與內建控制列（縮放、FitView、鎖定）
 - 節點內可放真實 widget（Button、TextInput…）；節點尺寸可自動貼合內容或固定
 - 邊上可放真實 widget（`Editor.EdgeContent`），例如路徑中點的刪除或插入按鈕
 - 邊路徑型態（貝茲、直線、折線、圓角折線）、拖曳連線（含反向）、連線驗證、邊改接、邊選取、自我參照

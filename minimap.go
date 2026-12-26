@@ -187,6 +187,7 @@ func (e *Editor) minimapInput(ev ui.InputEvent) bool {
 		if !ok || m.s <= 0 {
 			return true
 		}
+		e.stopTransition()
 		gx, gy := (ev.X-m.ox)/m.s, (ev.Y-m.oy)/m.s
 		v := e.Viewport
 		v.PanX = e.size[0]/2 - gx*v.Zoom
